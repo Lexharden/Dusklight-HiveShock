@@ -155,6 +155,14 @@ EffectDispatcher::getDispatchTable() {
         {"iron_boots_off",    &EffectDispatcher::handleIronBootsOff},
         {"summon_epona",      &EffectDispatcher::handleSummonEpona},
         {"dismount_horse",    &EffectDispatcher::handleDismountHorse},
+        {"link_tiny",         &EffectDispatcher::handleLinkTiny},
+        {"tiny_link",         &EffectDispatcher::handleLinkTiny},
+        {"shrink",            &EffectDispatcher::handleLinkTiny},
+        {"link_giant",        &EffectDispatcher::handleLinkGiant},
+        {"giant_link",        &EffectDispatcher::handleLinkGiant},
+        {"grow",              &EffectDispatcher::handleLinkGiant},
+        {"link_size_reset",   &EffectDispatcher::handleLinkSizeReset},
+        {"size_reset",        &EffectDispatcher::handleLinkSizeReset},
 
         // --- Game State & Save ---
         {"reset",             &EffectDispatcher::handleReset},
@@ -202,6 +210,12 @@ void NameTagDrawlist::draw() {
 // Constructor
 // =============================================================================
 EffectDispatcher::EffectDispatcher() = default;
+
+EffectDispatcher::~EffectDispatcher() {
+    if (m_linkScale != 1.0f) {
+        applyLinkScale(1.0f);
+    }
+}
 
 // =============================================================================
 // dispatch
@@ -271,6 +285,76 @@ void EffectDispatcher::updateTimers() {
 
     tickDyingGibdos();
     tickTrackedSpawns();
+    tickLinkScale();
+}
+
+// =============================================================================
+// Link size effect — see effects.hpp.
+// =============================================================================
+void EffectDispatcher::applyLinkScale(float scale) const {
+    auto* link = static_cast<daAlink_c*>(dComIfGp_getPlayer(0));
+    if (link == nullptr || link->mpLinkModel == nullptr) {
+        return;
+    }
+    Vec v{scale, scale, scale};
+    link->mpLinkModel->setBaseScale(v);
+}
+
+void EffectDispatcher::startLinkScale(float target, uint32_t seconds) {
+    if (seconds == 0) {
+        seconds = kLinkScaleDefaultSec;
+    }
+    seconds = std::min(seconds, kLinkScaleMaxSec);
+    m_linkScaleTarget     = target;
+    m_linkScaleFramesLeft = seconds * 60u; // same ~60 fps assumption as kMinStableFrames
+}
+
+void EffectDispatcher::tickLinkScale() {
+    if (m_linkScale == 1.0f && m_linkScaleTarget == 1.0f) {
+        return; // idle
+    }
+
+    if (m_linkScaleFramesLeft > 0 && --m_linkScaleFramesLeft == 0) {
+        m_linkScaleTarget = 1.0f;
+        DUSK_LOG_INFO("[HiveShock] Link size effect expired — returning to normal size");
+    }
+
+    // Ease toward the target at a fixed step so the change isn't a pop.
+    const float diff = m_linkScaleTarget - m_linkScale;
+    if (std::fabs(diff) <= kLinkScaleStepPerFrame) {
+        m_linkScale = m_linkScaleTarget;
+    } else {
+        m_linkScale += (diff > 0.0f) ? kLinkScaleStepPerFrame : -kLinkScaleStepPerFrame;
+    }
+
+    // Re-applied every frame, also covers the final 1.0 write when finishing.
+    // Skipped during hard transitions: the player/model may be mid-teardown.
+    if (!isHardTransition()) {
+        applyLinkScale(m_linkScale);
+    }
+}
+
+EffectResult EffectDispatcher::handleLinkTiny(const CommandEvent& event) {
+    if (!validateSpawnConditions()) return {false, "Cannot shrink Link: not in game"};
+    startLinkScale(kLinkTinyScale, event.amount);
+    DUSK_LOG_INFO("[HiveShock] Link shrunk to %.2fx for %us — triggered by %s", kLinkTinyScale,
+                  m_linkScaleFramesLeft / 60u, event.senderName.c_str());
+    return {true, "Link is tiny"};
+}
+
+EffectResult EffectDispatcher::handleLinkGiant(const CommandEvent& event) {
+    if (!validateSpawnConditions()) return {false, "Cannot enlarge Link: not in game"};
+    startLinkScale(kLinkGiantScale, event.amount);
+    DUSK_LOG_INFO("[HiveShock] Link enlarged to %.2fx for %us — triggered by %s", kLinkGiantScale,
+                  m_linkScaleFramesLeft / 60u, event.senderName.c_str());
+    return {true, "Link is giant"};
+}
+
+EffectResult EffectDispatcher::handleLinkSizeReset(const CommandEvent& event) {
+    m_linkScaleTarget     = 1.0f;
+    m_linkScaleFramesLeft = 0;
+    DUSK_LOG_INFO("[HiveShock] Link size reset — triggered by %s", event.senderName.c_str());
+    return {true, "Link size reset"};
 }
 
 // =============================================================================

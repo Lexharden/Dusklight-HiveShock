@@ -17,6 +17,7 @@ One command per TCP connection, newline-terminated. Either JSON:
 - Items: `spawn_rupee`, `spawn_heart`, `spawn_fairy`, `recovery_fairy`, `great_fairy`, `spawn_pot`, `spawn_bomb`
 - Player: `heal`, `damage`, `kill`, `rupees`, `steal_rupees`, `fill_rupees`, `fill_oil`, `empty_oil`, `knockback`, `explode`
 - Transformation/equipment: `wolf_toggle`, `force_wolf`, `force_human`, `iron_boots_toggle|on|off`, `summon_epona`, `dismount_horse`
+- Size: `link_tiny` (0.35x), `link_giant` (2.5x), `link_size_reset`. Timed: `amount` = seconds (default 30, max 300); eases in/out. Only Link's model is scaled, not his collision or the camera.
 - Game state: `reset`, `delete_save` (`wipe_save`, `nuke_save`)
 - Diagnostics: `hs_status`
 

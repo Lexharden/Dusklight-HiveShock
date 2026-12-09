@@ -2,6 +2,11 @@
 
 Versioning: [SemVer](https://semver.org). The version lives in `mod.json`; tag releases as `vX.Y.Z`.
 
+## 1.4.0
+
+### Added
+- Link size effects: `link_tiny` (0.35x), `link_giant` (2.5x) and `link_size_reset`, with aliases `tiny_link`/`shrink`, `giant_link`/`grow`, `size_reset`. Timed (`amount` = seconds, default 30, max 300), eases in and out, and is restored when the mod unloads. Only Link's model is scaled, not his collision or the camera.
+
 ## 1.3.0
 
 ### Added

@@ -89,6 +89,7 @@ struct EffectResult {
 class EffectDispatcher {
 public:
     EffectDispatcher();
+    ~EffectDispatcher(); // puts Link's model back to normal size if a size effect is active
 
     /// Dispatch a single command event on the main thread.
     EffectResult dispatch(const CommandEvent& event);
@@ -139,6 +140,34 @@ private:
     EffectResult handleIronBootsOff(const CommandEvent& event);
     EffectResult handleSummonEpona(const CommandEvent& event);
     EffectResult handleDismountHorse(const CommandEvent& event);
+    EffectResult handleLinkTiny(const CommandEvent& event);
+    EffectResult handleLinkGiant(const CommandEvent& event);
+    EffectResult handleLinkSizeReset(const CommandEvent& event);
+
+    // --- Link size effect (tiny / giant) ---
+    // daAlink_c never reads fopAc_ac_c::scale for its own model: setMatrix()
+    // builds the base matrix from translation + rotation only. The supported
+    // way to resize him is J3DModel::setBaseScale() on mpLinkModel (the engine
+    // itself uses it for the held-item and lantern-glow models). Every joint
+    // matrix derives from that base, so the sword/shield/hat that follow his
+    // joints move with it. Collision radius and camera are NOT scaled.
+    //
+    // The scale is re-applied every frame (cheap) because mpLinkModel is
+    // replaced on wolf <-> human changes and on scene re-creation, which would
+    // otherwise silently drop the effect.
+    void  startLinkScale(float target, uint32_t seconds);
+    void  tickLinkScale();
+    void  applyLinkScale(float scale) const;
+
+    static constexpr float    kLinkTinyScale      = 0.35f;
+    static constexpr float    kLinkGiantScale     = 2.5f;
+    static constexpr float    kLinkScaleStepPerFrame = 0.03f; // smooth grow/shrink, ~0.5-1 s
+    static constexpr uint32_t kLinkScaleDefaultSec = 30;
+    static constexpr uint32_t kLinkScaleMaxSec     = 300;
+
+    float    m_linkScale{1.0f};         // scale currently applied to the model
+    float    m_linkScaleTarget{1.0f};   // where m_linkScale is heading
+    uint32_t m_linkScaleFramesLeft{0};  // frames until the effect ends and target returns to 1.0
 
     // --- Handlers: Game State & Save ---
     EffectResult handleReset(const CommandEvent& event);
