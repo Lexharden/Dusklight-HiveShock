@@ -215,6 +215,7 @@ EffectDispatcher::~EffectDispatcher() {
     if (m_linkScale != 1.0f) {
         applyLinkScale(1.0f);
     }
+    m_linkWeight = LinkWeight{};
 }
 
 // =============================================================================
@@ -327,11 +328,34 @@ void EffectDispatcher::tickLinkScale() {
         m_linkScale += (diff > 0.0f) ? kLinkScaleStepPerFrame : -kLinkScaleStepPerFrame;
     }
 
+    updateLinkWeight();
+
     // Re-applied every frame, also covers the final 1.0 write when finishing.
     // Skipped during hard transitions: the player/model may be mid-teardown.
     if (!isHardTransition()) {
         applyLinkScale(m_linkScale);
     }
+}
+
+void EffectDispatcher::updateLinkWeight() {
+    if (m_linkScale == 1.0f) {
+        m_linkWeight = LinkWeight{}; // exact no-op for the hooks
+        return;
+    }
+    const float s = m_linkScale;
+    m_linkWeight.active   = true;
+    m_linkWeight.accel    = std::pow(s, -0.5f);  // giant 0.63x / tiny 1.69x
+    m_linkWeight.decel    = std::pow(s, -0.5f);
+    m_linkWeight.maxSpeed = std::pow(s, -0.12f); // giant 0.90x / tiny 1.13x
+    m_linkWeight.gravity  = std::pow(s, 0.45f);  // giant 1.51x / tiny 0.62x
+    m_linkWeight.fall     = std::pow(s, 0.25f);  // giant 1.26x / tiny 0.77x
+}
+
+void EffectDispatcher::onLinkStepLand() const {
+    if (m_linkScale < 1.5f) {
+        return;
+    }
+    dComIfGp_getVibration().StartShock(VIBMODE_S_POWER5, 15, cXyz(0.0f, 1.0f, 0.0f));
 }
 
 EffectResult EffectDispatcher::handleLinkTiny(const CommandEvent& event) {

@@ -32,6 +32,7 @@
 #include "f_ap/f_ap_game.h"           // fapGm_Execute
 #include "d/d_com_inf_game.h"         // dComIfGp_getPlayer
 #include "d/d_meter2.h"               // dMeter2_c::_draw — donor-nametag hook target
+#include "d/actor/d_a_alink.h"        // daAlink_c — Link weight hook targets
 
 // --- Crash handler (MUST come after engine headers to avoid Windows.h macro collisions) ---
 #include "crash_handler.hpp"
@@ -76,6 +77,22 @@ DEFINE_HOOK(&fapGm_Execute, HiveShockTick);
 // too early — see EffectDispatcher::submitNametags().
 // =============================================================================
 DEFINE_HOOK(&dMeter2_c::_draw, MeterDraw);
+
+// =============================================================================
+// Link "weight" hooks — make the tiny/giant size effect feel different, not
+// just look different. All no-ops (one early return) while the size is 1.0.
+// See EffectDispatcher::LinkWeight for the numbers and the reasoning.
+//   setNormalSpeedF(i_speed = acceleration/frame, i_deceleration): the walk/run
+//     speed integrator. Its two arguments are rewritten in the pre-hook and
+//     mMaxSpeed (read inside it) is scaled for the call and restored in the
+//     post-hook, so nothing compounds frame to frame.
+//   setSpecialGravity(gravity, maxFallSpeed, ...): every gravity change goes
+//     through here (initGravity() calls it); post-hook rescales the result.
+//   setStepLandVibration(): the engine's landing rumble; giant adds a shake.
+// =============================================================================
+DEFINE_HOOK(&daAlink_c::setNormalSpeedF, LinkSpeed);
+DEFINE_HOOK(&daAlink_c::setSpecialGravity, LinkGravity);
+DEFINE_HOOK(&daAlink_c::setStepLandVibration, LinkLand);
 
 // =============================================================================
 // Module-level state
@@ -346,6 +363,74 @@ static void onMeterDrawPost(
 }
 
 // =============================================================================
+// Link weight hook callbacks (see the DEFINE_HOOKs above).
+// =============================================================================
+namespace {
+
+/// Returns the active weight only when `link` is the player and a size effect is on.
+const hiveshock::EffectDispatcher::LinkWeight* activeWeightFor(const daAlink_c* link) {
+    if (!g_effects || link == nullptr || link != static_cast<void*>(dComIfGp_getPlayer(0))) {
+        return nullptr;
+    }
+    const auto& w = g_effects->linkWeight();
+    return w.active ? &w : nullptr;
+}
+
+// setNormalSpeedF is not recursive, so one saved value is enough.
+float g_savedMaxSpeed = 0.0f;
+bool  g_maxSpeedScaled = false;
+
+} // namespace
+
+static HookAction onLinkSpeedPre(
+    [[maybe_unused]] ModContext* ctx, void* args, [[maybe_unused]] void* retval,
+    [[maybe_unused]] void* userdata)
+{
+    auto* link = mods::arg<daAlink_c*>(args, 0);
+    if (const auto* w = activeWeightFor(link)) {
+        mods::arg_ref<float>(args, 1) *= w->accel; // i_speed (acceleration)
+        mods::arg_ref<float>(args, 2) *= w->decel; // i_deceleration
+        g_savedMaxSpeed  = link->mMaxSpeed;
+        link->mMaxSpeed *= w->maxSpeed;
+        g_maxSpeedScaled = true;
+    }
+    return HOOK_CONTINUE;
+}
+
+static void onLinkSpeedPost(
+    [[maybe_unused]] ModContext* ctx, void* args, [[maybe_unused]] void* retval,
+    [[maybe_unused]] void* userdata)
+{
+    if (g_maxSpeedScaled) {
+        g_maxSpeedScaled = false;
+        mods::arg<daAlink_c*>(args, 0)->mMaxSpeed = g_savedMaxSpeed;
+    }
+}
+
+static void onLinkGravityPost(
+    [[maybe_unused]] ModContext* ctx, void* args, [[maybe_unused]] void* retval,
+    [[maybe_unused]] void* userdata)
+{
+    auto* link = mods::arg<daAlink_c*>(args, 0);
+    const auto* w = activeWeightFor(link);
+    // Leave water alone: there "gravity" is buoyancy and scaling it would sink or float Link.
+    if (w == nullptr || link->checkModeFlg(daAlink_c::MODE_SWIMMING)) {
+        return;
+    }
+    link->gravity      *= w->gravity;
+    link->maxFallSpeed *= w->fall;
+}
+
+static void onLinkLandPost(
+    [[maybe_unused]] ModContext* ctx, void* args, [[maybe_unused]] void* retval,
+    [[maybe_unused]] void* userdata)
+{
+    if (activeWeightFor(mods::arg<daAlink_c*>(args, 0))) {
+        g_effects->onLinkStepLand();
+    }
+}
+
+// =============================================================================
 // mod_initialize — Called once after the host loads the mod.
 // =============================================================================
 extern "C" {
@@ -431,6 +516,18 @@ MOD_EXPORT ModResult mod_initialize(ModError* out_error) {
         DUSK_LOG_WARN("[HiveShock] Hook on dMeter2_c::_draw not installed; donor nametags disabled.");
     }
 
+    // ---- Install Link weight hooks (non-fatal: size effect still works, just without the feel) ----
+    const bool weightHooksOk =
+        mods::hook::add_pre<LinkSpeed>(onLinkSpeedPre) == MOD_OK &&
+        mods::hook::add_post<LinkSpeed>(onLinkSpeedPost) == MOD_OK &&
+        mods::hook::add_post<LinkGravity>(onLinkGravityPost) == MOD_OK &&
+        mods::hook::add_post<LinkLand>(onLinkLandPost) == MOD_OK;
+    if (weightHooksOk) {
+        DUSK_LOG_INFO("[HiveShock] Link weight hooks installed — giant feels heavy, tiny feels light.");
+    } else {
+        DUSK_LOG_WARN("[HiveShock] Some Link weight hooks failed to install; size effect is visual only (or partial).");
+    }
+
     DUSK_LOG_INFO("[HiveShock] Initialisation complete.");
     return MOD_OK;
 }
@@ -467,6 +564,9 @@ MOD_EXPORT ModResult mod_shutdown([[maybe_unused]] ModError* out_error) {
     // also removes hooks automatically on unload — cheap and symmetric with
     // installation above.
     mods::hook::uninstall<MeterDraw>();
+    mods::hook::uninstall<LinkSpeed>();
+    mods::hook::uninstall<LinkGravity>();
+    mods::hook::uninstall<LinkLand>();
 
     // Stop the network bridge first — this joins the listener thread.
     if (g_netBridge) {

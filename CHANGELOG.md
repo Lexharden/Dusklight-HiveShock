@@ -2,6 +2,11 @@
 
 Versioning: [SemVer](https://semver.org). The version lives in `mod.json`; tag releases as `vX.Y.Z`.
 
+## 1.5.0
+
+### Changed
+- Size effects now change how Link plays, not only how he looks: giant is heavy (slower acceleration and braking, slightly lower top speed, stronger gravity and faster fall, ground shake on landing); tiny is light (snappy acceleration, slightly higher top speed, weaker gravity, slow fall). Hooks on `daAlink_c::setNormalSpeedF`, `setSpecialGravity` and `setStepLandVibration`; water physics are untouched.
+
 ## 1.4.0
 
 ### Added

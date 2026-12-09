@@ -165,6 +165,35 @@ private:
     static constexpr uint32_t kLinkScaleDefaultSec = 30;
     static constexpr uint32_t kLinkScaleMaxSec     = 300;
 
+public:
+    /// Physics multipliers that go with Link's current size, so a giant FEELS
+    /// heavy and a tiny one light instead of just looking different. Derived
+    /// from the live m_linkScale (so they ease in/out with the model) as
+    /// scale^exponent. Consumed by the daAlink_c hooks in mod.cpp
+    /// (setNormalSpeedF / setSpecialGravity / setStepLandVibration):
+    ///   giant: slow to start and to stop (inertia), a bit slower top speed,
+    ///          stronger gravity and faster fall (lower, heavier jumps),
+    ///          a ground shake on every landing.
+    ///   tiny:  snappy start/stop, slightly faster top speed, weak gravity
+    ///          and slow fall (floaty, higher jumps).
+    struct LinkWeight {
+        bool  active{false};
+        float accel{1.0f};    // walk/run acceleration per frame
+        float decel{1.0f};    // braking per frame
+        float maxSpeed{1.0f}; // top walk/run speed
+        float gravity{1.0f};
+        float fall{1.0f};     // terminal fall speed
+    };
+    const LinkWeight& linkWeight() const { return m_linkWeight; }
+
+    /// Called from a post-hook on daAlink_c::setStepLandVibration: adds a
+    /// heavy ground shake when a giant Link lands.
+    void onLinkStepLand() const;
+
+private:
+    LinkWeight m_linkWeight;
+    void updateLinkWeight();
+
     float    m_linkScale{1.0f};         // scale currently applied to the model
     float    m_linkScaleTarget{1.0f};   // where m_linkScale is heading
     uint32_t m_linkScaleFramesLeft{0};  // frames until the effect ends and target returns to 1.0
