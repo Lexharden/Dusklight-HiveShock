@@ -52,6 +52,7 @@
 #include "d/actor/d_a_e_s1.h"
 #include "d/actor/d_a_ni.h"
 #include "d/actor/d_a_cow.h"
+#include "d/actor/d_a_e_rb.h"      // Leever — see leeverGroupDefeated()
 #include "d/actor/d_a_e_hzelda.h"  // Puppet Zelda — see tamePuppetZelda()
 #include "m_Do/m_Do_audio.h"       // mDoAud_sceneBgmStart
 
@@ -70,105 +71,106 @@ namespace hiveshock {
 // =============================================================================
 // Static dispatch table
 // =============================================================================
-const std::unordered_map<std::string, EffectDispatcher::HandlerFn>&
+const std::unordered_map<std::string, EffectDispatcher::CommandInfo>&
 EffectDispatcher::getDispatchTable() {
-    static const std::unordered_map<std::string, HandlerFn> table = {
+    static const std::unordered_map<std::string, CommandInfo> table = {
         // --- Spawns & Collectibles ---
-        {"spawn_bomb",        &EffectDispatcher::handleExplode},
-        {"spawn_bombchu",     &EffectDispatcher::handleExplode},
-        {"spawn_rupee",       &EffectDispatcher::handleSpawnEntity},
-        {"give_rupee",        &EffectDispatcher::handleSpawnEntity},
-        {"spawn_heart",       &EffectDispatcher::handleSpawnEntity},
-        {"spawn_fairy",       &EffectDispatcher::handleSpawnEntity},
-        {"spawn_pot",         &EffectDispatcher::handleSpawnEntity},
-        {"great_fairy",       &EffectDispatcher::handleGreatFairy},
-        {"recovery_fairy",    &EffectDispatcher::handleSpawnEntity},
+        {"spawn_bomb",        {&EffectDispatcher::handleExplode, Category::Player}},
+        {"spawn_bombchu",     {&EffectDispatcher::handleExplode, Category::Player}},
+        {"spawn_rupee",       {&EffectDispatcher::handleSpawnEntity, Category::Items}},
+        {"give_rupee",        {&EffectDispatcher::handleSpawnEntity, Category::Items}},
+        {"spawn_heart",       {&EffectDispatcher::handleSpawnEntity, Category::Items}},
+        {"spawn_fairy",       {&EffectDispatcher::handleSpawnEntity, Category::Items}},
+        {"spawn_pot",         {&EffectDispatcher::handleSpawnEntity, Category::Items}},
+        {"great_fairy",       {&EffectDispatcher::handleGreatFairy, Category::Items}},
+        {"recovery_fairy",    {&EffectDispatcher::handleSpawnEntity, Category::Items}},
 
         // --- Enemies & Creatures ---
-        {"cucco",             &EffectDispatcher::handleSpawnEntity},
-        {"goat",              &EffectDispatcher::handleSpawnEntity},
-        {"keese",             &EffectDispatcher::handleSpawnEntity},
-        {"fire_keese",        &EffectDispatcher::handleSpawnEntity},
-        {"ice_keese",         &EffectDispatcher::handleSpawnEntity},
-        {"guay",              &EffectDispatcher::handleSpawnEntity},
-        {"bokoblin",          &EffectDispatcher::handleSpawnEntity},
-        {"bulblin",           &EffectDispatcher::handleSpawnEntity},
-        {"lizalfos",          &EffectDispatcher::handleSpawnEntity},
-        {"chuchu",            &EffectDispatcher::handleSpawnEntity},
-        {"tektite",           &EffectDispatcher::handleSpawnEntity},
-        {"skulltula",         &EffectDispatcher::handleSpawnEntity},
-        {"helmasaur",         &EffectDispatcher::handleSpawnEntity},
-        {"helmsaurus",        &EffectDispatcher::handleSpawnEntity},
-        {"wolfos",            &EffectDispatcher::handleSpawnEntity},
-        {"poe",               &EffectDispatcher::handleSpawnEntity},
-        {"espectro",          &EffectDispatcher::handleSpawnEntity},
-        {"gibdo",             &EffectDispatcher::handleSpawnEntity},
-        {"keese_twilight",    &EffectDispatcher::handleSpawnEntity},
-        {"shadow_beast",      &EffectDispatcher::handleSpawnEntity},
-        {"twilight_insect",   &EffectDispatcher::handleSpawnEntity},
-        {"twilight_vermin",   &EffectDispatcher::handleSpawnEntity},
-        {"poison_mite",       &EffectDispatcher::handleSpawnEntity},
-        {"bee",               &EffectDispatcher::handleSpawnEntity},
-        {"darknut",           &EffectDispatcher::handleSpawnEntity},
-        {"puppet_zelda",      &EffectDispatcher::handleSpawnEntity},
-        {"freezard",          &EffectDispatcher::handleSpawnEntity},
-        {"leever",            &EffectDispatcher::handleSpawnEntity},
+        {"cucco",             {&EffectDispatcher::handleSpawnEntity, Category::Animals, true}},
+        {"goat",              {&EffectDispatcher::handleSpawnEntity, Category::Animals, true}},
+        {"keese",             {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"fire_keese",        {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"ice_keese",         {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"guay",              {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"bokoblin",          {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"bulblin",           {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"lizalfos",          {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"chuchu",            {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"tektite",           {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"skulltula",         {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"helmasaur",         {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"helmsaurus",        {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"wolfos",            {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"poe",               {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"espectro",          {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"gibdo",             {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"keese_twilight",    {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"shadow_beast",      {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"twilight_insect",   {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"twilight_vermin",   {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"poison_mite",       {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"bee",               {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"darknut",           {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"puppet_zelda",      {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"freezard",          {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"leever",            {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
 
         // --- Legacy aliases ---
-        {"spawn_keese",       &EffectDispatcher::handleSpawnEntity},
-        {"spawn_bokoblin",    &EffectDispatcher::handleSpawnEntity},
-        {"spawn_bulblin",     &EffectDispatcher::handleSpawnEntity},
-        {"spawn_lizalfos",    &EffectDispatcher::handleSpawnEntity},
-        {"spawn_skulltula",   &EffectDispatcher::handleSpawnEntity},
+        {"spawn_keese",       {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"spawn_bokoblin",    {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"spawn_bulblin",     {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"spawn_lizalfos",    {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
+        {"spawn_skulltula",   {&EffectDispatcher::handleSpawnEntity, Category::Enemies, true}},
 
         // --- Multi-spawns & Random ---
-        {"random_enemy",      &EffectDispatcher::handleRandomEnemy},
-        {"cucco_army",        &EffectDispatcher::handleArmy},
-        {"bokoblin_army",     &EffectDispatcher::handleArmy},
-        {"goat_army",         &EffectDispatcher::handleArmy},
-        {"bee_swarm",         &EffectDispatcher::handleBeeSwarm},
-        {"clear_enemies",     &EffectDispatcher::handleClearEnemies},
-        {"hs_status",         &EffectDispatcher::handleStatus},
+        {"random_enemy",      {&EffectDispatcher::handleRandomEnemy, Category::Enemies, true}},
+        {"cucco_army",        {&EffectDispatcher::handleArmy, Category::Animals, true}},
+        {"bokoblin_army",     {&EffectDispatcher::handleArmy, Category::Enemies, true}},
+        {"goat_army",         {&EffectDispatcher::handleArmy, Category::Animals, true}},
+        {"bee_swarm",         {&EffectDispatcher::handleBeeSwarm, Category::Enemies, true}},
+        {"clear_enemies",     {&EffectDispatcher::handleClearEnemies, Category::Control}},
+        {"clear_queue",       {&EffectDispatcher::handleClearQueue, Category::Control, true}},
+        {"hs_status",         {&EffectDispatcher::handleStatus, Category::Control, true}},
 
         // --- Player Stats & Combat ---
-        {"heal",              &EffectDispatcher::handleHeal},
-        {"damage",            &EffectDispatcher::handleDamage},
-        {"kill",              &EffectDispatcher::handleKill},
-        {"instakill",         &EffectDispatcher::handleKill},
-        {"rupees",            &EffectDispatcher::handleRupees},
-        {"give_rupees",       &EffectDispatcher::handleRupees},
-        {"steal_rupees",      &EffectDispatcher::handleStealRupees},
-        {"fill_rupees",       &EffectDispatcher::handleFillRupees},
-        {"magic",             &EffectDispatcher::handleFillOil},
-        {"empty_oil",         &EffectDispatcher::handleEmptyOil},
-        {"fill_oil",          &EffectDispatcher::handleFillOil},
-        {"knockback",         &EffectDispatcher::handleKnockback},
-        {"explode",           &EffectDispatcher::handleExplode},
-        {"bomb_explode",      &EffectDispatcher::handleExplode},
+        {"heal",              {&EffectDispatcher::handleHeal, Category::Player}},
+        {"damage",            {&EffectDispatcher::handleDamage, Category::Player}},
+        {"kill",              {&EffectDispatcher::handleKill, Category::Player}},
+        {"instakill",         {&EffectDispatcher::handleKill, Category::Player}},
+        {"rupees",            {&EffectDispatcher::handleRupees, Category::Player}},
+        {"give_rupees",       {&EffectDispatcher::handleRupees, Category::Player}},
+        {"steal_rupees",      {&EffectDispatcher::handleStealRupees, Category::Player}},
+        {"fill_rupees",       {&EffectDispatcher::handleFillRupees, Category::Player}},
+        {"magic",             {&EffectDispatcher::handleFillOil, Category::Player}},
+        {"empty_oil",         {&EffectDispatcher::handleEmptyOil, Category::Player}},
+        {"fill_oil",          {&EffectDispatcher::handleFillOil, Category::Player}},
+        {"knockback",         {&EffectDispatcher::handleKnockback, Category::Player}},
+        {"explode",           {&EffectDispatcher::handleExplode, Category::Player}},
+        {"bomb_explode",      {&EffectDispatcher::handleExplode, Category::Player}},
 
         // --- Transformation & Equipment ---
-        {"wolf_toggle",       &EffectDispatcher::handleWolfToggle},
-        {"force_wolf",        &EffectDispatcher::handleForceWolf},
-        {"force_human",       &EffectDispatcher::handleForceHuman},
-        {"iron_boots_toggle", &EffectDispatcher::handleIronBootsToggle},
-        {"iron_boots_on",     &EffectDispatcher::handleIronBootsOn},
-        {"iron_boots_off",    &EffectDispatcher::handleIronBootsOff},
-        {"summon_epona",      &EffectDispatcher::handleSummonEpona},
-        {"dismount_horse",    &EffectDispatcher::handleDismountHorse},
-        {"link_tiny",         &EffectDispatcher::handleLinkTiny},
-        {"tiny_link",         &EffectDispatcher::handleLinkTiny},
-        {"shrink",            &EffectDispatcher::handleLinkTiny},
-        {"link_giant",        &EffectDispatcher::handleLinkGiant},
-        {"giant_link",        &EffectDispatcher::handleLinkGiant},
-        {"grow",              &EffectDispatcher::handleLinkGiant},
-        {"link_size_reset",   &EffectDispatcher::handleLinkSizeReset},
-        {"size_reset",        &EffectDispatcher::handleLinkSizeReset},
+        {"wolf_toggle",       {&EffectDispatcher::handleWolfToggle, Category::Link}},
+        {"force_wolf",        {&EffectDispatcher::handleForceWolf, Category::Link}},
+        {"force_human",       {&EffectDispatcher::handleForceHuman, Category::Link}},
+        {"iron_boots_toggle", {&EffectDispatcher::handleIronBootsToggle, Category::Link}},
+        {"iron_boots_on",     {&EffectDispatcher::handleIronBootsOn, Category::Link}},
+        {"iron_boots_off",    {&EffectDispatcher::handleIronBootsOff, Category::Link}},
+        {"summon_epona",      {&EffectDispatcher::handleSummonEpona, Category::Link}},
+        {"dismount_horse",    {&EffectDispatcher::handleDismountHorse, Category::Link}},
+        {"link_tiny",         {&EffectDispatcher::handleLinkTiny, Category::Link}},
+        {"tiny_link",         {&EffectDispatcher::handleLinkTiny, Category::Link}},
+        {"shrink",            {&EffectDispatcher::handleLinkTiny, Category::Link}},
+        {"link_giant",        {&EffectDispatcher::handleLinkGiant, Category::Link}},
+        {"giant_link",        {&EffectDispatcher::handleLinkGiant, Category::Link}},
+        {"grow",              {&EffectDispatcher::handleLinkGiant, Category::Link}},
+        {"link_size_reset",   {&EffectDispatcher::handleLinkSizeReset, Category::Link}},
+        {"size_reset",        {&EffectDispatcher::handleLinkSizeReset, Category::Link}},
 
         // --- Game State & Save ---
-        {"reset",             &EffectDispatcher::handleReset},
-        {"delete_save",       &EffectDispatcher::handleDeleteSave},
-        {"wipe_save",         &EffectDispatcher::handleDeleteSave},
-        {"nuke_save",         &EffectDispatcher::handleDeleteSave},
+        {"reset",             {&EffectDispatcher::handleReset, Category::Game}},
+        {"delete_save",       {&EffectDispatcher::handleDeleteSave, Category::Game, true}},
+        {"wipe_save",         {&EffectDispatcher::handleDeleteSave, Category::Game, true}},
+        {"nuke_save",         {&EffectDispatcher::handleDeleteSave, Category::Game, true}},
     };
     return table;
 }
@@ -207,6 +209,27 @@ void NameTagDrawlist::draw() {
 }
 
 // =============================================================================
+// CounterDrawlist::draw
+// =============================================================================
+void CounterDrawlist::draw() {
+    JUTFont* font = mDoExt_getMesgFont();
+    const u32 len = static_cast<u32>(std::strlen(text));
+    if (font == nullptr || len == 0) {
+        return;
+    }
+    constexpr float kScale = 0.55f;
+    const float charW = static_cast<float>(font->getWidth()) * kScale;
+    const float charH = static_cast<float>(font->getHeight()) * kScale;
+    const float x = 24.0f;
+    const float y = mDoGph_gInf_c::getHeightF() * 0.5f; // left edge, clear of the hearts and the map
+    font->setGX();
+    font->setCharColor(JUtility::TColor(0, 0, 0, 210));
+    font->drawString_size_scale(x + 1.0f, y + 1.0f, charW, charH, text, len, true);
+    font->setCharColor(JUtility::TColor(255, 255, 255, 255));
+    font->drawString_size_scale(x, y, charW, charH, text, len, true);
+}
+
+// =============================================================================
 // Constructor
 // =============================================================================
 EffectDispatcher::EffectDispatcher() = default;
@@ -235,34 +258,38 @@ EffectResult EffectDispatcher::dispatch(const CommandEvent& event) {
         return {false, std::move(msg)};
     }
 
-    // Centralized scene-readiness gate. Every handler already re-checks this
-    // itself via validateSpawnConditions() (left as-is, harmless defense in
-    // depth) — but checking it HERE first lets us tell "genuinely rejected"
-    // apart from "just landed at a bad moment, e.g. mid-door-transition" and
-    // signal the caller (mod.cpp's processFrameEvents) to retry on a later
-    // frame instead of silently dropping it. Without this, a command sent
-    // during any transition is lost forever even though the transition
-    // clears itself a moment later — confirmed via hiveshock_forensic.log:
-    // the gating itself always self-recovers, the command just never got a
-    // second chance to run once it did.
-    //
-    // Exempted: delete_save/wipe_save/nuke_save, same as tiktok_bridge
-    // exempted them — a forced reset should still go through even from a
-    // stuck state, not queue up waiting for "ready".
-    const bool wipeSave = event.commandId == "delete_save" || event.commandId == "wipe_save" ||
-                          event.commandId == "nuke_save";
-    if (!wipeSave && (!isSceneReady() || isPlayerUnableToFight())) {
-        HIVESHOCK_TRACE("dispatch: deferring '%s' — scene not ready / player unable to act",
-                        event.commandId.c_str());
+    const CommandInfo& command = it->second;
+    if (!settings().allows(command.category)) {
+        return {false, "Switched off in the menu: " + event.commandId};
+    }
+
+    // Centralized scene-readiness gate: tells "genuinely rejected" apart from
+    // "landed at a bad moment, e.g. mid-door-transition". The caller (mod.cpp)
+    // keeps a deferred command and tries again later.
+    if (!command.anytime && !canActNow()) {
         EffectResult deferredResult{false, "Deferred: scene not ready"};
         deferredResult.deferred = true;
         return deferredResult;
     }
 
     HIVESHOCK_CHECKPOINT("dispatch::calling_handler");
-    auto result = (this->*(it->second))(event);
+    auto result = (this->*(command.handler))(event);
     HIVESHOCK_CHECKPOINT("dispatch::handler_returned");
     return result;
+}
+
+bool EffectDispatcher::needsPlayableScene(const std::string& commandId) {
+    const auto& table = getDispatchTable();
+    auto it = table.find(commandId);
+    return it != table.end() && !it->second.anytime; // unknown ones are rejected right away
+}
+
+bool EffectDispatcher::canActNow() const {
+    const char* stage = dComIfGp_getStartStageName();
+    if (stage == nullptr || stage[0] == '\0' || std::strcmp(stage, "name") == 0) {
+        return false;
+    }
+    return isSceneReady() && !isPlayerUnableToFight();
 }
 
 // =============================================================================
@@ -272,20 +299,10 @@ void EffectDispatcher::updateTimers() {
     ++m_frameCounter;
     tickSceneSafety();
 
-    // Drain at most one queued army/swarm spawn per frame — see the comment
-    // on m_pendingSpawns in effects.hpp for why this is throttled instead of
-    // looped inline in the handler. spawnActor() already logs each spawn's
-    // own success/failure, so nothing further to report here per-item.
-    if (!m_pendingSpawns.empty()) {
-        PendingSpawn next = std::move(m_pendingSpawns.front());
-        m_pendingSpawns.pop_front();
-        HIVESHOCK_TRACE("updateTimers: draining queued spawn for '%s' (%zu left), requested by %s",
-                        next.label.c_str(), m_pendingSpawns.size(), next.senderName.c_str());
-        spawnActor(*next.entry, 0, 0.0f, next.senderName);
-    }
-
+    tickDeath();
     tickDyingGibdos();
     tickTrackedSpawns();
+    tickSpawnQueue();
     tickLinkScale();
 }
 
@@ -307,7 +324,7 @@ void EffectDispatcher::startLinkScale(float target, uint32_t seconds) {
     }
     seconds = std::min(seconds, kLinkScaleMaxSec);
     m_linkScaleTarget     = target;
-    m_linkScaleFramesLeft = seconds * 60u; // same ~60 fps assumption as kMinStableFrames
+    m_linkScaleFramesLeft = seconds * kTicksPerSecond;
 }
 
 void EffectDispatcher::tickLinkScale() {
@@ -362,7 +379,7 @@ EffectResult EffectDispatcher::handleLinkTiny(const CommandEvent& event) {
     if (!validateSpawnConditions()) return {false, "Cannot shrink Link: not in game"};
     startLinkScale(kLinkTinyScale, event.amount);
     DUSK_LOG_INFO("[HiveShock] Link shrunk to %.2fx for %us — triggered by %s", kLinkTinyScale,
-                  m_linkScaleFramesLeft / 60u, event.senderName.c_str());
+                  m_linkScaleFramesLeft / kTicksPerSecond, event.senderName.c_str());
     return {true, "Link is tiny"};
 }
 
@@ -370,7 +387,7 @@ EffectResult EffectDispatcher::handleLinkGiant(const CommandEvent& event) {
     if (!validateSpawnConditions()) return {false, "Cannot enlarge Link: not in game"};
     startLinkScale(kLinkGiantScale, event.amount);
     DUSK_LOG_INFO("[HiveShock] Link enlarged to %.2fx for %us — triggered by %s", kLinkGiantScale,
-                  m_linkScaleFramesLeft / 60u, event.senderName.c_str());
+                  m_linkScaleFramesLeft / kTicksPerSecond, event.senderName.c_str());
     return {true, "Link is giant"};
 }
 
@@ -395,35 +412,41 @@ void EffectDispatcher::tickTrackedSpawns() {
         return;
     }
 
-    // Tracked spawns belong to the stage/room they were summoned in: drop them
-    // when Link moves to another one, so they don't pile up against the cap.
-    const char* stage = dComIfGp_getStartStageName();
-    const int   room  = fopAcM_GetRoomNo(player);
-    if (stage != nullptr && (std::strncmp(stage, m_trackedStage, sizeof(m_trackedStage) - 1) != 0 ||
-                             room != m_trackedRoom)) {
-        if (!m_spawnedEnemies.empty() || !m_pendingSpawns.empty()) {
-            DUSK_LOG_INFO("[HiveShock] Stage/room changed (%s/%d -> %s/%d) — clearing %zu tracked spawns, %zu queued",
-                          m_trackedStage, m_trackedRoom, stage, room, m_spawnedEnemies.size(),
-                          m_pendingSpawns.size());
-            clearTrackedSpawns();
-            m_pendingSpawns.clear(); // queued army members belonged to the previous place
+    // The process id of the play scene tells a reload of the same stage (e.g.
+    // continuing after a game over) from staying in it.
+    const char*      stage = dComIfGp_getStartStageName();
+    const int        room  = fopAcM_GetRoomNo(player);
+    const fpc_ProcID scene = fpcM_GetID(fpcM_SearchByName(fpcNm_PLAY_SCENE_e));
+    if (stage != nullptr) {
+        const bool reloaded = scene != m_trackedScene ||
+                              std::strncmp(stage, m_trackedStage, sizeof(m_trackedStage) - 1) != 0;
+        if (reloaded || (room >= 0 && room != m_trackedRoom)) {
+            onZoneChange(reloaded);
+            std::strncpy(m_trackedStage, stage, sizeof(m_trackedStage) - 1);
+            m_trackedStage[sizeof(m_trackedStage) - 1] = '\0';
+            m_trackedRoom  = room;
+            m_trackedScene = scene;
         }
-        std::strncpy(m_trackedStage, stage, sizeof(m_trackedStage) - 1);
-        m_trackedStage[sizeof(m_trackedStage) - 1] = '\0';
-        m_trackedRoom = room;
+    }
+    if (m_deathPending) {
+        m_deathPending = false;
+        if (settings().defeatOnDeath) {
+            clearEnemies();
+        }
     }
 
     if (m_spawnedEnemies.empty() && !m_puppetZeldaBgmActive) {
         return;
     }
 
-    constexpr u32 kMaxCreatingFrames = 600; // ~10 s at 60 fps
+    constexpr u32 kMaxCreatingFrames = 600; // 20 s
     size_t zeldasAlive = 0;
     for (auto it = m_spawnedEnemies.begin(); it != m_spawnedEnemies.end();) {
         if (fpcM_IsCreating(it->id)) {
             if (++it->creatingFrames > kMaxCreatingFrames) {
                 DUSK_LOG_WARN("[HiveShock] Spawn 0x%08X stuck in create() — dropping it", it->id);
                 fopAcM_delete(it->id);
+                m_stats.failed += isEnemy(*it) ? 1 : 0;
                 it = m_spawnedEnemies.erase(it);
                 continue;
             }
@@ -440,16 +463,50 @@ void EffectDispatcher::tickTrackedSpawns() {
             if (it->existedOnce) {
                 DUSK_LOG_INFO("[HiveShock] Spawn 0x%08X (proc 0x%04X) gone after %u frames (died/despawned) at %s/%d",
                               it->id, it->procName, m_frameCounter - it->spawnFrame, m_trackedStage, m_trackedRoom);
+                if (isEnemy(*it)) {
+                    // Right after a room change an enemy that vanishes with
+                    // health left was unloaded with its room, not killed.
+                    if (m_frameCounter < m_roomGraceUntil && it->lastHealth > 0) {
+                        requeue(*it, 0);
+                    } else {
+                        m_stats.defeated++;
+                    }
+                }
             } else {
                 DUSK_LOG_WARN("[HiveShock] Spawn 0x%08X (proc 0x%04X) NEVER EXISTED — create() failed after %u frames (%u creating) at %s/%d",
                               it->id, it->procName, m_frameCounter - it->spawnFrame, it->creatingFrames,
                               m_trackedStage, m_trackedRoom);
                 logHeapState("create() failure");
+                if (isEnemy(*it)) {
+                    requeue(*it, it->attempts + 1);
+                }
             }
             it = m_spawnedEnemies.erase(it);
             continue;
         }
         it->existedOnce = true;
+        it->lastHealth  = actor->health;
+
+        if (it->procName == fpcNm_E_RB_e && leeverGroupDefeated(actor)) {
+            safeDelete(it->id);
+            m_stats.defeated++;
+            it = m_spawnedEnemies.erase(it);
+            continue;
+        }
+
+        // An enemy left far behind (fell off, or Link rode away) would hold its
+        // place in the limits for good: bring it back next to Link instead.
+        if (isEnemy(*it)) {
+            it->lostFrames = fopAcM_searchPlayerDistance(actor) > kLostDistance ? it->lostFrames + 1 : 0;
+            if (it->lostFrames > kLostFrames) {
+                DUSK_LOG_INFO("[HiveShock] Spawn 0x%08X (proc 0x%04X) lost far from Link — bringing it back",
+                              it->id, it->procName);
+                safeDelete(it->id);
+                requeue(*it, 0);
+                it = m_spawnedEnemies.erase(it);
+                continue;
+            }
+        }
 
         if (!it->aggroApplied) {
             it->aggroApplied = true;
@@ -458,6 +515,7 @@ void EffectDispatcher::tickTrackedSpawns() {
 
         if (it->procName == fpcNm_E_HZELDA_e) {
             if (tamePuppetZelda(*it, actor)) {
+                m_stats.defeated++;
                 it = m_spawnedEnemies.erase(it);
                 continue;
             }
@@ -483,9 +541,120 @@ void EffectDispatcher::tickTrackedSpawns() {
     }
 }
 
+bool EffectDispatcher::isEnemy(const TrackedSpawn& tracked) {
+    return tracked.entry != nullptr && tracked.entry->kind == SpawnKind::Enemy;
+}
+
+void EffectDispatcher::requeue(const TrackedSpawn& tracked, uint32_t attempts) {
+    if (attempts >= kMaxSpawnAttempts) {
+        DUSK_LOG_WARN("[HiveShock] Giving up on %s after %u tries", tracked.entry->displayName, attempts);
+        m_stats.failed++;
+        return;
+    }
+    PendingSpawn back{tracked.entry, tracked.donor};
+    back.notBefore = m_frameCounter + (attempts > 0 ? kRetryFrames : 0);
+    back.attempts  = attempts;
+    back.returning = true;
+    m_pendingSpawns.push_front(std::move(back));
+}
+
+// =============================================================================
+// onZoneChange — the queue always carries on. The live enemies are left behind
+// by default; with the option off they follow Link: after a scene reload their
+// actors are gone, so they are queued again, and inside the same scene they
+// stay, except those the engine unloads with the old room (see m_roomGraceUntil).
+// =============================================================================
+void EffectDispatcher::onZoneChange(bool sceneReloaded) {
+    const bool diedAndDefeat = sceneReloaded && m_deathPending && settings().defeatOnDeath;
+    if (sceneReloaded) {
+        m_deathPending = false;
+    }
+    if (m_spawnedEnemies.empty()) {
+        return;
+    }
+    const bool leaveBehind = settings().despawnOnZoneChange || diedAndDefeat;
+    if (!sceneReloaded && !leaveBehind) {
+        m_roomGraceUntil = m_frameCounter + kRoomGraceFrames;
+        return;
+    }
+
+    DUSK_LOG_INFO("[HiveShock] Zone changed (was %s/%d) — %zu tracked spawns %s, %zu waiting", m_trackedStage,
+                  m_trackedRoom, m_spawnedEnemies.size(), leaveBehind ? "left behind" : "follow Link",
+                  m_pendingSpawns.size());
+    std::vector<TrackedSpawn> old;
+    old.swap(m_spawnedEnemies);
+    for (auto it = old.rbegin(); it != old.rend(); ++it) { // requeue() pushes to the front: keep their order
+        if (it->entry != nullptr && it->entry->kind != SpawnKind::Mount &&
+            (fpcM_IsCreating(it->id) || fopAcM_SearchByID(it->id) != nullptr)) {
+            safeDelete(it->id);
+        }
+        if (isEnemy(*it)) {
+            if (leaveBehind) {
+                m_stats.defeated++;
+            } else {
+                requeue(*it, 0);
+            }
+        }
+    }
+}
+
+void EffectDispatcher::tickDeath() {
+    // The game over screen is a process of its own. dComIfGp_getGameoverStatus()
+    // is no use here: it is only set once the player has chosen to continue.
+    const bool gameOver = fpcM_SearchByName(fpcNm_GAMEOVER_e) != nullptr;
+    if (gameOver && !m_wasGameOver) {
+        m_stats.deaths++;
+        m_deathEvent   = true;
+        m_deathPending = true;
+        DUSK_LOG_INFO("[HiveShock] Link died (%u this session)", m_stats.deaths);
+    }
+    m_wasGameOver = gameOver;
+}
+
+bool EffectDispatcher::takeDeath() {
+    const bool died = m_deathEvent;
+    m_deathEvent    = false;
+    return died;
+}
+
+// Once its children are gone the parent counts 150 frames in field_0xa65 and
+// then spawns a new group, forever. Catch it before that; the margin leaves
+// time for the first children to finish their create().
+bool EffectDispatcher::leeverGroupDefeated(fopAc_ac_c* actor) {
+    const auto* leever = reinterpret_cast<const e_rb_class*>(actor);
+    return !leever->isChild && leever->field_0xa65 >= 100;
+}
+
+namespace {
+
+struct LeeverChildren {
+    fpc_ProcID parent;
+    fpc_ProcID ids[10];
+    int        count;
+};
+
+int collectLeeverChild(void* process, void* data) {
+    auto* actor = static_cast<fopAc_ac_c*>(process);
+    auto* out   = static_cast<LeeverChildren*>(data);
+    if (out->count < 10 && fopAcM_GetName(actor) == fpcNm_E_RB_e && actor->parentActorID == out->parent) {
+        out->ids[out->count++] = fopAcM_GetID(actor);
+    }
+    return 1;
+}
+
+} // namespace
+
 void EffectDispatcher::safeDelete(fpc_ProcID id) {
     if (!fpcM_IsCreating(id)) {
         fopAc_ac_c* actor = fopAcM_SearchByID(id);
+        if (actor != nullptr && fopAcM_GetName(actor) == fpcNm_E_RB_e) {
+            // Deleting only the parent would leave its Leevers frozen in place.
+            LeeverChildren children{id, {}, 0};
+            fopAcIt_Executor(collectLeeverChild, &children);
+            for (int i = 0; i < children.count; ++i) {
+                fopAcM_delete(children.ids[i]);
+            }
+        }
         if (actor != nullptr && fopAcM_GetName(actor) == fpcNm_E_GI_e) {
             auto* gibdo = static_cast<daE_GI_c*>(actor);
             if (gibdo->mCryTimer != 0) {
@@ -532,17 +701,60 @@ EffectResult EffectDispatcher::handleStatus(const CommandEvent& event) {
         DUSK_LOG_INFO("[HiveShock]   tracked 0x%08X proc=0x%04X creating=%d existed=%d age=%u", t.id, t.procName,
                       fpcM_IsCreating(t.id) ? 1 : 0, t.existedOnce ? 1 : 0, m_frameCounter - t.spawnFrame);
     }
+    DUSK_LOG_INFO("[HiveShock]   load ordinary=%d elite=%d alive=%d nearby=%d limits=%d blocked='%s'",
+                  m_stats.field.ordinaryLoad, m_stats.field.eliteLoad, m_stats.field.alive, m_stats.field.nearby,
+                  settings().limits ? 1 : 0, admission::describe(m_stats.blockedBy));
     logHeapState("status");
     return {true, "Status logged"};
 }
 
-void EffectDispatcher::clearTrackedSpawns() {
-    for (const auto& tracked : m_spawnedEnemies) {
-        if (fpcM_IsCreating(tracked.id) || fopAcM_SearchByID(tracked.id) != nullptr) {
-            safeDelete(tracked.id);
+size_t EffectDispatcher::clearEnemies() {
+    size_t count = 0;
+    for (auto it = m_spawnedEnemies.begin(); it != m_spawnedEnemies.end();) {
+        if (it->entry == nullptr ||
+            (it->entry->kind != SpawnKind::Enemy && it->entry->kind != SpawnKind::Animal)) {
+            ++it;
+            continue;
+        }
+        if (fpcM_IsCreating(it->id) || fopAcM_SearchByID(it->id) != nullptr) {
+            safeDelete(it->id);
+            count++;
+        }
+        m_stats.defeated += isEnemy(*it) ? 1 : 0;
+        it = m_spawnedEnemies.erase(it);
+    }
+    return count;
+}
+
+size_t EffectDispatcher::clearQueue() {
+    const size_t count = m_pendingSpawns.size();
+    for (const PendingSpawn& pending : m_pendingSpawns) {
+        if (pending.entry->kind == SpawnKind::Enemy) {
+            m_stats.defeated += pending.returning ? 1 : 0;
+            m_stats.total    -= (!pending.returning && m_stats.total > 0) ? 1 : 0;
         }
     }
-    m_spawnedEnemies.clear();
+    m_pendingSpawns.clear();
+    return count;
+}
+
+void EffectDispatcher::resetStats() {
+    const uint32_t deaths = m_stats.deaths;
+    m_stats               = SpawnStats{};
+    m_stats.deaths        = deaths;
+    // What is alive or waiting stays counted.
+    for (const TrackedSpawn& tracked : m_spawnedEnemies) {
+        if (isEnemy(tracked)) {
+            m_stats.total++;
+            m_stats.spawned++;
+        }
+    }
+    for (const PendingSpawn& pending : m_pendingSpawns) {
+        if (pending.entry->kind == SpawnKind::Enemy) {
+            m_stats.total++;
+            m_stats.spawned += pending.returning ? 1 : 0;
+        }
+    }
 }
 
 // =============================================================================
@@ -598,13 +810,126 @@ bool EffectDispatcher::tamePuppetZelda(TrackedSpawn& tracked, fopAc_ac_c* actor)
     return true;
 }
 
-void EffectDispatcher::queueSpawns(const SpawnEntry& entry, uint32_t count, const std::string& label,
-                                    const std::string& senderName) {
-    for (uint32_t i = 0; i < count; ++i) {
-        m_pendingSpawns.push_back({&entry, label, senderName});
+EffectResult EffectDispatcher::queueSpawns(const SpawnEntry& entry, uint32_t count,
+                                           const std::string& senderName) {
+    count = std::clamp<uint32_t>(count, 1, kMaxArmySize);
+    const size_t room = kMaxPendingSpawns - std::min(m_pendingSpawns.size(), kMaxPendingSpawns);
+    if (room == 0) {
+        return {false, std::string("Enemy queue full, rejected ") + entry.displayName};
     }
-    DUSK_LOG_INFO("[HiveShock] Queued %u x %s (spawning 1 per frame) — requested by %s",
-                  count, label.c_str(), senderName.c_str());
+    count = std::min(count, static_cast<uint32_t>(room));
+    for (uint32_t i = 0; i < count; ++i) {
+        m_pendingSpawns.push_back({&entry, senderName});
+    }
+    if (entry.kind == SpawnKind::Enemy) {
+        m_stats.total += count;
+    }
+    return {true, "Queued " + std::to_string(count) + " x " + entry.displayName};
+}
+
+namespace {
+
+struct NearbyCount {
+    const std::vector<fpc_ProcID>* ours;
+    float                          radius;
+    int                            count;
+};
+
+// Enemies of the game itself around Link. Ours are counted by the caller, with
+// the Leever children standing for nothing extra (their parent is tracked).
+int countGameEnemy(void* process, void* data) {
+    auto* actor = static_cast<fopAc_ac_c*>(process);
+    auto* out   = static_cast<NearbyCount*>(data);
+    if (fopAcM_GetGroup(actor) != fopAc_ENEMY_e || fopAcM_searchPlayerDistance(actor) > out->radius) {
+        return 1;
+    }
+    for (const fpc_ProcID id : *out->ours) {
+        if (id == fopAcM_GetID(actor) || id == actor->parentActorID) {
+            return 1;
+        }
+    }
+    out->count++;
+    return 1;
+}
+
+} // namespace
+
+admission::Field EffectDispatcher::measureField() const {
+    admission::Field field;
+    std::vector<fpc_ProcID> ours;
+    ours.reserve(m_spawnedEnemies.size());
+    for (const TrackedSpawn& tracked : m_spawnedEnemies) {
+        if (!isEnemy(tracked)) {
+            continue;
+        }
+        ours.push_back(tracked.id);
+        (admission::isElite(tracked.entry->weight) ? field.eliteLoad : field.ordinaryLoad) += tracked.entry->weight;
+        field.alive++;
+    }
+    NearbyCount nearby{&ours, kNearbyRadius, 0};
+    if (dComIfGp_getPlayer(0) != nullptr && !isHardTransition()) {
+        fopAcIt_Executor(countGameEnemy, &nearby);
+    }
+    field.nearby = field.alive + nearby.count;
+    return field;
+}
+
+// =============================================================================
+// tickSpawnQueue — lets at most one waiting enemy or animal in per call.
+// =============================================================================
+void EffectDispatcher::tickSpawnQueue() {
+    m_stats.waiting = m_pendingSpawns.size();
+    if (m_frameCounter < m_nextSpawnFrame) {
+        return;
+    }
+    const Settings& opt = settings();
+    m_stats.field       = measureField();
+    m_stats.blockedBy   = admission::Verdict::Admit;
+    m_nextSpawnFrame    = m_frameCounter + (opt.limits ? kSpawnGapFrames : 1);
+    m_stats.gameBusy    = !canActNow();
+    if (m_pendingSpawns.empty() || m_stats.gameBusy) {
+        return;
+    }
+
+    const admission::Limits limits{opt.limits,        opt.maxLoad,  opt.eliteReserve,
+                                   opt.elitePriority, opt.maxAlive, opt.maxNearby};
+    auto ready = [this](size_t i) { return m_frameCounter >= m_pendingSpawns[i].notBefore; };
+
+    // Animals never die, so they neither use nor wait for the limits.
+    size_t index = admission::kNone;
+    for (size_t i = 0; i < m_pendingSpawns.size(); ++i) {
+        if (m_pendingSpawns[i].entry->kind != SpawnKind::Enemy && ready(i)) {
+            index = i;
+            break;
+        }
+    }
+    if (index == admission::kNone) {
+        const admission::Pick pick = admission::pickNext(
+            m_pendingSpawns.size(), [this](size_t i) { return static_cast<int>(m_pendingSpawns[i].entry->weight); },
+            ready, m_stats.field, limits);
+        m_stats.blockedBy = pick.blockedBy;
+        index             = pick.index;
+    }
+    if (index == admission::kNone) {
+        return;
+    }
+
+    PendingSpawn next = std::move(m_pendingSpawns[index]);
+    m_pendingSpawns.erase(m_pendingSpawns.begin() + static_cast<std::ptrdiff_t>(index));
+    const bool enemy = next.entry->kind == SpawnKind::Enemy;
+    if (spawnActor(*next.entry, 0, 0.0f, next.senderName).success) {
+        m_spawnedEnemies.back().attempts = next.attempts;
+        if (enemy && !next.returning) {
+            m_stats.spawned++;
+        }
+    } else if (++next.attempts < kMaxSpawnAttempts) {
+        next.notBefore = m_frameCounter + kRetryFrames;
+        m_pendingSpawns.push_front(std::move(next));
+    } else {
+        DUSK_LOG_WARN("[HiveShock] Giving up on %s after %u tries", next.entry->displayName, next.attempts);
+        m_stats.failed += enemy ? 1 : 0;
+    }
+    m_stats.waiting = m_pendingSpawns.size();
 }
 
 // =============================================================================
@@ -637,7 +962,7 @@ std::string EffectDispatcher::truncateDonorName(const std::string& user) {
 void EffectDispatcher::submitNametags() {
     m_nameTagDraw.count = 0;
 
-    if (isHardTransition() || !isPlaySceneAlive() || m_spawnedEnemies.empty() ||
+    if (!settings().nametags || isHardTransition() || !isPlaySceneAlive() || m_spawnedEnemies.empty() ||
         dComIfGd_getView() == nullptr || dComIfGp_getPlayer(0) == nullptr) {
         return;
     }
@@ -692,6 +1017,15 @@ void EffectDispatcher::submitNametags() {
     }
 }
 
+void EffectDispatcher::submitCounter() {
+    if (!settings().counter || isHardTransition() || dComIfGp_getPlayer(0) == nullptr) {
+        return;
+    }
+    std::snprintf(m_counterDraw.text, sizeof(m_counterDraw.text), "Alive %d  Waiting %zu  Defeated %u",
+                  m_stats.field.alive, m_stats.waiting, m_stats.defeated);
+    dComIfGd_set2DOpaTop(&m_counterDraw);
+}
+
 // =============================================================================
 // validateSpawnConditions
 // =============================================================================
@@ -742,7 +1076,7 @@ bool EffectDispatcher::validateSpawnConditions() const {
 // stage" — that is not enough. Ported from tiktok_bridge (dusklight_1.4.1), a
 // previous mod that created actors reliably over long sessions: it never
 // touched engine state during pause, cutscenes, scene transitions, or the
-// ~0.8s right after a scene becomes current, while the layer/room manager is
+// ~1.6 s right after a scene becomes current, while the layer/room manager is
 // still settling. m_stableFrames tracks that settle time, ticked once per
 // frame from updateTimers() via tickSceneSafety().
 // =============================================================================
@@ -1152,22 +1486,22 @@ EffectResult EffectDispatcher::spawnActor(const SpawnEntry& entry, uint32_t cust
     }
 
     // --- Actor count limit: prevent heap exhaustion ---
-    // Prune dead entries first, then recycle the oldest instead of refusing —
-    // a full list would otherwise block every later spawn.
-    if (m_spawnedEnemies.size() >= kMaxTrackedActors) {
-        for (auto it = m_spawnedEnemies.begin(); it != m_spawnedEnemies.end();) {
-            if (!fpcM_IsCreating(it->id) && fopAcM_SearchByID(it->id) == nullptr) {
-                it = m_spawnedEnemies.erase(it);
-            } else {
-                ++it;
+    // Enemies are limited by the queue. Animals and items never leave on their
+    // own, so recycle the oldest one instead of refusing.
+    if (entry.kind != SpawnKind::Enemy) {
+        size_t others = 0;
+        auto   oldest = m_spawnedEnemies.end();
+        for (auto it = m_spawnedEnemies.begin(); it != m_spawnedEnemies.end(); ++it) {
+            if (!isEnemy(*it) && it->entry->kind != SpawnKind::Mount) {
+                if (others++ == 0) {
+                    oldest = it;
+                }
             }
         }
-    }
-    if (m_spawnedEnemies.size() >= kMaxTrackedActors) {
-        DUSK_LOG_WARN("[HiveShock] Actor limit reached (%zu/%zu) — recycling oldest spawn",
-                      m_spawnedEnemies.size(), kMaxTrackedActors);
-        safeDelete(m_spawnedEnemies.front().id);
-        m_spawnedEnemies.erase(m_spawnedEnemies.begin());
+        if (others >= kMaxTrackedOthers) {
+            safeDelete(oldest->id);
+            m_spawnedEnemies.erase(oldest);
+        }
     }
 
     HIVESHOCK_CHECKPOINT("spawnActor::getSpawnPosition");
@@ -1203,7 +1537,8 @@ EffectResult EffectDispatcher::spawnActor(const SpawnEntry& entry, uint32_t cust
         float dz = player->current.pos.z - spawnPos.z;
         angleY = static_cast<s16>(std::atan2(dx, dz) * (32768.0f / 3.14159265f));
     }
-    csXyz angle(0, angleY, 0);
+    // Leever reads its defeat switch from the creation angle's X; 0xFF = none.
+    csXyz angle(entry.procName == fpcNm_E_RB_e ? 0xFF : 0, angleY, 0);
 
     u32 params = (customParams != 0) ? customParams : entry.defaultParams;
 
@@ -1265,6 +1600,7 @@ EffectResult EffectDispatcher::spawnActor(const SpawnEntry& entry, uint32_t cust
     }
 
     TrackedSpawn tracked{actorId, truncateDonorName(senderName)};
+    tracked.entry = &entry;
     tracked.procName = entry.procName;
     tracked.spawnFrame = m_frameCounter;
     tracked.zeldaDunSwitch2WasSet = dunSwitch2WasSet;
@@ -1408,6 +1744,9 @@ EffectResult EffectDispatcher::handleSpawnEntity(const CommandEvent& event) {
     if (entry == nullptr) {
         return {false, "No spawn entry for command: " + event.commandId};
     }
+    if (entry->kind == SpawnKind::Enemy || entry->kind == SpawnKind::Animal) {
+        return queueSpawns(*entry, 1, event.senderName);
+    }
     return spawnActor(*entry, 0, 0.0f, event.senderName);
 }
 
@@ -1425,12 +1764,7 @@ EffectResult EffectDispatcher::handleRandomEnemy(const CommandEvent& event) {
         return {false, "Random enemy failed: ID not in table: " + pickedId};
     }
 
-    auto res = spawnActor(*entry, 0, 0.0f, event.senderName);
-    if (res.success) {
-        DUSK_LOG_INFO("[HiveShock] Random enemy spawned: %s — triggered by %s",
-                      entry->displayName, event.senderName.c_str());
-    }
-    return res;
+    return queueSpawns(*entry, 1, event.senderName);
 }
 
 // =============================================================================
@@ -1457,10 +1791,7 @@ EffectResult EffectDispatcher::handleArmy(const CommandEvent& event) {
         return {false, "Unknown army target: " + targetEnemy};
     }
 
-    // Queued at one spawn per frame instead of a tight loop here — see the
-    // m_pendingSpawns comment in effects.hpp.
-    queueSpawns(*entry, count, std::string(entry->displayName) + " army", event.senderName);
-    return {true, "Queued " + std::string(entry->displayName) + " army (" + std::to_string(count) + ")"};
+    return queueSpawns(*entry, count, event.senderName);
 }
 
 // =============================================================================
@@ -1473,8 +1804,7 @@ EffectResult EffectDispatcher::handleBeeSwarm(const CommandEvent& event) {
         return {false, "Bee spawn entry missing from table"};
     }
 
-    queueSpawns(*entry, count, "Bee swarm", event.senderName);
-    return {true, "Queued bee swarm (" + std::to_string(count) + ")"};
+    return queueSpawns(*entry, count, event.senderName);
 }
 
 // =============================================================================
@@ -1518,17 +1848,16 @@ EffectResult EffectDispatcher::handleGreatFairy(const CommandEvent& event) {
 // handleClearEnemies
 // =============================================================================
 EffectResult EffectDispatcher::handleClearEnemies(const CommandEvent& event) {
-    size_t count = 0;
-    for (const auto& tracked : m_spawnedEnemies) {
-        if (fopAcM_SearchByID(tracked.id) != nullptr) {
-            safeDelete(tracked.id);
-            count++;
-        }
-    }
-    m_spawnedEnemies.clear();
+    const size_t count = clearEnemies();
     DUSK_LOG_INFO("[HiveShock] Cleared %zu spawned enemies — triggered by %s",
                   count, event.senderName.c_str());
     return {true, "Cleared " + std::to_string(count) + " enemies"};
+}
+
+EffectResult EffectDispatcher::handleClearQueue(const CommandEvent& event) {
+    const size_t count = clearQueue();
+    DUSK_LOG_INFO("[HiveShock] Cleared %zu waiting enemies — triggered by %s", count, event.senderName.c_str());
+    return {true, "Cleared " + std::to_string(count) + " waiting enemies"};
 }
 
 // =============================================================================
@@ -1853,7 +2182,7 @@ EffectResult EffectDispatcher::handleSummonEpona(const CommandEvent& event) {
         // dComIfG_resLoad and cleanly returns cPhs_ERROR_e if a horse actor
         // already exists or the stage forbids it — same on-demand pattern as
         // every enemy, so no resource pre-check is needed here either.
-        SpawnEntry horseEntry{fpcNm_HORSE_e, "Horse", "Epona", 0.0f, 0, 0};
+        static const SpawnEntry horseEntry{fpcNm_HORSE_e, "Horse", "Epona", 0.0f, 0, 0, SpawnKind::Mount};
         return spawnActor(horseEntry, 0, 0.0f, event.senderName);
     }
 }

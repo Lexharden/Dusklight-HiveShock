@@ -13,7 +13,7 @@ One command per TCP connection, newline-terminated. Either JSON:
 
 ## Commands
 - Spawns: `bokoblin`, `keese`, `fire_keese`, `ice_keese`, `guay`, `bulblin`, `lizalfos`, `chuchu`, `tektite`, `skulltula`, `helmasaur`, `helmsaurus`, `wolfos`, `poe` (alias `espectro`), `gibdo`, `keese_twilight`, `shadow_beast`, `twilight_insect`, `twilight_vermin`, `poison_mite`, `bee`, `darknut`, `puppet_zelda`, `freezard`, `leever`, `cucco`, `goat`, `random_enemy`
-- Groups: `bokoblin_army`, `cucco_army`, `goat_army`, `bee_swarm`, `clear_enemies`
+- Groups: `bokoblin_army`, `cucco_army`, `goat_army`, `bee_swarm`, `clear_enemies` (the living ones), `clear_queue` (the ones waiting)
 - Items: `spawn_rupee`, `spawn_heart`, `spawn_fairy`, `recovery_fairy`, `great_fairy`, `spawn_pot`, `spawn_bomb`
 - Player: `heal`, `damage`, `kill`, `rupees`, `steal_rupees`, `fill_rupees`, `fill_oil`, `empty_oil`, `knockback`, `explode`
 - Transformation/equipment: `wolf_toggle`, `force_wolf`, `force_human`, `iron_boots_toggle|on|off`, `summon_epona`, `dismount_horse`
@@ -23,8 +23,31 @@ One command per TCP connection, newline-terminated. Either JSON:
 
 `damage` never kills (leaves at least 1 heart-quarter); use `kill` for that.
 
+## Menu
+Open the Dusklight menu and choose **HiveShock** (also in Mods > HiveShock). Changes apply at once and are saved.
+
+- **Connection:** on/off, port, who can connect, token, event port.
+- **Enemies:** the limits, what happens to living enemies on a zone change, viewer names, on-screen counter.
+- **Effects:** which kinds of effects are allowed, and a minimum gap between them.
+- **Activity:** live counts, and buttons to remove living enemies or empty the queue.
+
+### Enemy limits
+Every enemy has a weight (1 to 6 points). By default ordinary enemies share 14 points and elites (3 or more) have 10
+more of their own; at most 32 are alive at once. The rest wait and enter as room is made. Turn off **Use enemy
+limits** to let everything in at once; only a safety cap of 128 living enemies remains.
+
+## Events
+When Link dies, the mod sends one JSON line to `127.0.0.1:43002`: `{"event":"player_death","deaths":1}`. Nothing
+happens if no one is listening.
+
 ## Security
-The server currently listens on all interfaces without authentication, and `delete_save`/`reset`/`kill` are available to anyone who can reach the port. Only run it on a trusted network or behind a firewall until this is tightened.
+By default anyone on your local network can send commands, `delete_save` included. To restrict it, in the menu:
+
+- choose **This PC only** if the app runs on the same computer;
+- or set a **Token**: only JSON commands with the same `"token"` are accepted. It travels unencrypted;
+- or turn off **Reset and delete save** in Effects.
+
+Don't expose the port to the internet.
 
 ## Compatibility
 Built against the public Dusklight SDK and engine headers; it does **not** modify the engine. Build it against the same Dusklight version you run it on, since the mod reads actor structs directly.
@@ -58,6 +81,7 @@ fault the same way: the crash is logged and the game closes.
 ```
 cmake -B build -S .
 cmake --build build --config Release --target hiveshock_package
+cmake --build build --target hiveshock_tests   # optional: tests of the enemy limits
 ```
 Output: `build/mods/hiveshock.dusk`. The Dusklight SDK is downloaded automatically at the commit pinned in
 `CMakeLists.txt` (`DUSKLIGHT_VERSION`). To use a local checkout: `-DDUSKLIGHT_DIR=<path>`.

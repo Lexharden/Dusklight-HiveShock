@@ -33,9 +33,21 @@ add_mod(hiveshock
         src/mod.cpp
         src/net_bridge.cpp
         src/effects.cpp
+        src/settings.cpp
+        src/menu.cpp
     MOD_JSON mod.json
     RES_DIR res
 )
+
+# The version lives in mod.json only.
+file(READ mod.json _mod_json)
+string(JSON _mod_version GET "${_mod_json}" version)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS mod.json)
+target_compile_definitions(hiveshock PRIVATE HIVESHOCK_VERSION="${_mod_version}")
+
+# Engine-free tests:  cmake --build build --target hiveshock_tests && build/hiveshock_tests
+add_executable(hiveshock_tests EXCLUDE_FROM_ALL tests/admission_test.cpp)
+target_compile_features(hiveshock_tests PRIVATE cxx_std_20)
 
 # Platform-specific link libraries for the TCP networking module.
 if (WIN32)

@@ -2,6 +2,28 @@
 
 Versioning: [SemVer](https://semver.org). The version lives in `mod.json`; tag releases as `vX.Y.Z`.
 
+## 1.6.0
+
+### Added
+- In-game menu: a "HiveShock" tab in the Dusklight menu bar and a panel in the Mods window. Connection, enemy limits, allowed effects and live activity; everything is saved by Dusklight.
+- Enemy limits: each enemy has a weight and only so many points can be alive at once, with a reserve for elite enemies. What does not fit waits in the queue. The limits can be switched off ("Use enemy limits"); then only a safety cap of 128 stays.
+- Optional on-screen counter (alive, waiting, defeated), and an option to hide viewer names.
+- Option for living enemies to follow Link to the next zone instead of disappearing.
+- Access from the local network or this PC only, an optional token, and a configurable port.
+- `clear_queue` command.
+- `{"event":"player_death","deaths":N}` is sent to 127.0.0.1:43002 when Link dies.
+
+### Changed
+- The enemy queue survives zone changes. Commands that arrive during a cutscene, pause or loading wait for as long as needed instead of expiring after 15 s (up to 256).
+- Armies are capped at 100 per command and the queue at 1000.
+- `clear_enemies` only removes enemies and animals, not items or Epona.
+- `link_tiny` / `link_giant` last the seconds requested; they used to last twice as long.
+
+### Fixed
+- The mod no longer fails to load when its port is in use: it shows the error and retries.
+- On Windows two programs could share the port and split the commands between them.
+- Defeating a Leever no longer turns on a switch of the room.
+
 ## 1.5.0
 
 ### Changed

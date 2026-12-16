@@ -53,8 +53,8 @@ namespace hiveshock {
 // Construction / Destruction
 // =============================================================================
 
-NetBridge::NetBridge(uint16_t port)
-    : m_port(port)
+NetBridge::NetBridge(Config config)
+    : m_config(std::move(config))
 {}
 
 NetBridge::~NetBridge() {
@@ -143,57 +143,60 @@ std::string NetBridge::getLocalIPAddress() {
 // =============================================================================
 // start — Create socket, bind, listen, and launch the background thread.
 // =============================================================================
+bool NetBridge::startFailed(const char* what) {
+    m_error = std::string(what) + " on port " + std::to_string(m_config.port);
+    closeSocket(m_listenSock);
+    m_listenSock = kInvalidSocket;
+#ifdef _WIN32
+    WSACleanup();
+#endif
+    return false;
+}
+
 bool NetBridge::start() {
     if (m_running.load()) return true; // already started
+    m_error.clear();
 
 #ifdef _WIN32
-    // Initialise Winsock (idempotent — safe to call more than once).
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        m_error = "Winsock is not available";
         return false;
     }
 #endif
 
-    // Create TCP socket
     m_listenSock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (m_listenSock == kInvalidSocket) {
-#ifdef _WIN32
-        WSACleanup();
-#endif
-        return false;
+        return startFailed("could not create a socket");
     }
 
-    // SO_REUSEADDR — allows immediate rebind after a crash / fast restart.
     int optVal = 1;
+#ifdef _WIN32
+    // Windows' SO_REUSEADDR is not the POSIX one: it lets two programs listen
+    // on the same port, and commands then reach either of them at random. With
+    // several HiveShock games sharing port 43000 that has to be an error.
+    ::setsockopt(m_listenSock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                 reinterpret_cast<const char*>(&optVal), sizeof(optVal));
+#else
+    // Allows an immediate rebind after a crash / fast restart.
     ::setsockopt(m_listenSock, SOL_SOCKET, SO_REUSEADDR,
                  reinterpret_cast<const char*>(&optVal), sizeof(optVal));
+#endif
 
-    // Bind to 0.0.0.0:<port>
     sockaddr_in addr{};
     addr.sin_family      = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
-    addr.sin_port        = htons(m_port);
+    addr.sin_addr.s_addr = htonl(m_config.lan ? INADDR_ANY : INADDR_LOOPBACK);
+    addr.sin_port        = htons(m_config.port);
 
     if (::bind(m_listenSock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
-        closeSocket(m_listenSock);
-        m_listenSock = kInvalidSocket;
-#ifdef _WIN32
-        WSACleanup();
-#endif
-        return false;
+        return startFailed("another program is already listening");
+    }
+    if (::listen(m_listenSock, 16) != 0) {
+        return startFailed("could not listen");
     }
 
-    if (::listen(m_listenSock, 5) != 0) {
-        closeSocket(m_listenSock);
-        m_listenSock = kInvalidSocket;
-#ifdef _WIN32
-        WSACleanup();
-#endif
-        return false;
-    }
-
-    // Set non-blocking so select() can be used with a timeout for clean
-    // shutdown without needing platform-specific cancel mechanisms.
+    // Non-blocking, so a client that gives up between select() and accept()
+    // can't block the thread.
 #ifdef _WIN32
     u_long mode = 1;
     ioctlsocket(m_listenSock, FIONBIO, &mode);
@@ -202,13 +205,12 @@ bool NetBridge::start() {
     fcntl(m_listenSock, F_SETFL, flags | O_NONBLOCK);
 #endif
 
-    // Announce the bind explicitly: 0.0.0.0 means "all interfaces", so also
-    // resolve and log the concrete LAN-reachable address for convenience —
-    // this is the line to check first if an overlay app can't connect.
-    {
+    if (m_config.lan) {
         std::string localIp = getLocalIPAddress();
-        DUSK_LOG_INFO("[HiveShock Net] Bound 0.0.0.0:%u (all interfaces) — reachable at 127.0.0.1:%u locally, %s:%u on the LAN/VPN",
-                      m_port, m_port, localIp.c_str(), m_port);
+        DUSK_LOG_INFO("[HiveShock Net] Listening on 127.0.0.1:%u (this PC) and %s:%u (LAN/VPN)",
+                      m_config.port, localIp.c_str(), m_config.port);
+    } else {
+        DUSK_LOG_INFO("[HiveShock Net] Listening on 127.0.0.1:%u (this PC only)", m_config.port);
     }
 
     m_running.store(true);
@@ -218,18 +220,20 @@ bool NetBridge::start() {
 }
 
 // =============================================================================
-// stop — Shut down the listener, join the thread, clean up.
+// stop — Signal the thread to exit, join, and close the listen socket.
+//
+// Called from the game thread (menu changes), so it must be quick: every wait
+// in the listener thread is sliced to 100 ms.
 // =============================================================================
 void NetBridge::stop() {
     if (!m_running.exchange(false)) return;
 
-    // Close the socket so select() in the listener returns immediately.
-    closeSocket(m_listenSock);
-    m_listenSock = kInvalidSocket;
-
     if (m_thread.joinable()) {
         m_thread.join();
     }
+
+    closeSocket(m_listenSock);
+    m_listenSock = kInvalidSocket;
 
 #ifdef _WIN32
     WSACleanup();
@@ -237,144 +241,157 @@ void NetBridge::stop() {
 }
 
 // =============================================================================
-// pollEvents — Drain all pending events (called from main thread each frame).
+// pollEvents — Drain the event queue from the game thread.
 // =============================================================================
 void NetBridge::pollEvents(std::vector<CommandEvent>& out) {
     m_queue.tryPopAll(out);
 }
 
+NetBridge::Stats NetBridge::stats() const {
+    std::lock_guard<std::mutex> lock(m_statsMutex);
+    return m_stats;
+}
+
+void NetBridge::reject(const std::string& reason) {
+    DUSK_LOG_WARN("[HiveShock Net] Command rejected: %s", reason.c_str());
+    std::lock_guard<std::mutex> lock(m_statsMutex);
+    m_stats.rejected++;
+    m_stats.lastRejected = reason;
+}
+
 // =============================================================================
-// listenerLoop — Background accept-loop.
-//
-// Uses select() with a 500 ms timeout so we can periodically check the
-// m_running flag and exit cleanly without platform cancellation primitives.
+// Outgoing events — sent by the listener thread, one short connection each.
 // =============================================================================
-void NetBridge::listenerLoop() {
-    while (m_running.load(std::memory_order_relaxed)) {
-        fd_set readSet;
-        FD_ZERO(&readSet);
+void NetBridge::sendEvent(std::string json) {
+    if (m_running.load() && m_outgoing.size() < 32) {
+        m_outgoing.push(std::move(json));
+    }
+}
 
-        // Guard against invalid socket (may have been closed during stop()).
-        if (m_listenSock == kInvalidSocket) break;
-
-        FD_SET(m_listenSock, &readSet);
-
-        // 500 ms timeout — gives us ~2 checks/sec for the shutdown flag.
-        timeval tv{};
-        tv.tv_sec  = 0;
-        tv.tv_usec = 500'000;
-
+static void setNonBlocking(SocketHandle sock) {
 #ifdef _WIN32
-        int nfds = 0; // ignored on Windows
+    u_long mode = 1;
+    ::ioctlsocket(sock, FIONBIO, &mode);
 #else
-        int nfds = static_cast<int>(m_listenSock) + 1;
+    ::fcntl(sock, F_SETFL, ::fcntl(sock, F_GETFL, 0) | O_NONBLOCK);
 #endif
+}
 
-        int sel = ::select(nfds, &readSet, nullptr, nullptr, &tv);
-        if (sel <= 0) continue; // timeout or error — loop back
+/// Waits up to 100 ms for a socket to become readable (or writable).
+static bool waitSocket(SocketHandle sock, bool forWrite) {
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(sock, &set);
+    timeval tv{};
+    tv.tv_usec = 100'000;
+    const int nfds = static_cast<int>(sock) + 1; // ignored on Windows
+    return ::select(nfds, forWrite ? nullptr : &set, forWrite ? &set : nullptr, nullptr, &tv) > 0;
+}
 
-        // Accept a new client connection.
-        sockaddr_in clientAddr{};
-        socklen_t   addrLen = sizeof(clientAddr);
-        SocketHandle clientSock =
-            ::accept(m_listenSock, reinterpret_cast<sockaddr*>(&clientAddr), &addrLen);
+void NetBridge::flushOutgoingEvents() {
+    std::string line;
+    while (m_running.load() && m_outgoing.tryPop(line)) {
+        line.push_back('\n');
+        SocketHandle sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (sock == kInvalidSocket) return;
+        setNonBlocking(sock); // nobody may be listening: never wait for the OS connect timeout
 
-        if (clientSock == kInvalidSocket) continue;
-
-        handleClient(clientSock);
+        sockaddr_in addr{};
+        addr.sin_family      = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port        = htons(m_config.eventPort);
+        ::connect(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+        if (waitSocket(sock, true)) {
+#ifdef MSG_NOSIGNAL
+            constexpr int kSendFlags = MSG_NOSIGNAL; // no SIGPIPE if the connection was refused
+#else
+            constexpr int kSendFlags = 0;
+#endif
+#ifdef SO_NOSIGPIPE
+            int noSigPipe = 1;
+            ::setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof(noSigPipe));
+#endif
+            ::send(sock, line.data(), static_cast<int>(line.size()), kSendFlags);
+        }
+        closeSocket(sock);
     }
 }
 
 // =============================================================================
-// handleClient — Read the command payload, parse it, enqueue, and close.
-//
-// We read up to 4 KiB (plenty for our text-based protocol).  The socket is
-// set to blocking for the client read since we expect a tiny payload.
+// listenerLoop — Background thread: select() + accept() + handleClient()
+// =============================================================================
+void NetBridge::listenerLoop() {
+    while (m_running.load()) {
+        flushOutgoingEvents();
+
+        if (!waitSocket(m_listenSock, false)) continue; // timeout — check m_running again
+
+        SocketHandle clientSock = ::accept(m_listenSock, nullptr, nullptr);
+        if (clientSock == kInvalidSocket) continue;
+
+        handleClient(clientSock);
+        closeSocket(clientSock);
+    }
+}
+
+// =============================================================================
+// readLine — First line sent by a client. The time limit is for the whole
+// line, so a client that trickles bytes can't hold the (only) network thread.
+// =============================================================================
+bool NetBridge::readLine(SocketHandle clientSock, std::string& out) const {
+    constexpr auto   kTimeLimit = std::chrono::seconds(2);
+    constexpr size_t kMaxLine   = 4096;
+
+    setNonBlocking(clientSock);
+    const auto deadline = std::chrono::steady_clock::now() + kTimeLimit;
+    char buf[1024];
+    while (m_running.load() && std::chrono::steady_clock::now() < deadline) {
+        if (!waitSocket(clientSock, false)) continue;
+        const int n = static_cast<int>(::recv(clientSock, buf, sizeof(buf), 0));
+        if (n <= 0) break; // closed by the client: whatever arrived is the line
+        out.append(buf, static_cast<size_t>(n));
+        const size_t eol = out.find('\n');
+        if (eol != std::string::npos) {
+            out.resize(eol);
+            break;
+        }
+        if (out.size() > kMaxLine) return false;
+    }
+    while (!out.empty() && (out.back() == '\r' || out.back() == ' ')) {
+        out.pop_back();
+    }
+    return !out.empty();
+}
+
+// =============================================================================
+// handleClient — Read one command from a connected client and queue it.
 // =============================================================================
 void NetBridge::handleClient(SocketHandle clientSock) {
-    // 1. Explicitly switch client socket to blocking mode.
-    // On Windows, accept() on a non-blocking listening socket creates a non-blocking
-    // client socket! Calling recv() immediately would return WSAEWOULDBLOCK (-1)
-    // and drop the connection before data arrives.
-#ifdef _WIN32
-    u_long nonBlocking = 0; // 0 = blocking mode
-    ::ioctlsocket(clientSock, FIONBIO, &nonBlocking);
-
-    DWORD timeout = 2000; // 2 seconds
-    ::setsockopt(clientSock, SOL_SOCKET, SO_RCVTIMEO,
-                 reinterpret_cast<const char*>(&timeout), sizeof(timeout));
-#else
-    int flags = fcntl(clientSock, F_GETFL, 0);
-    fcntl(clientSock, F_SETFL, flags & ~O_NONBLOCK);
-
-    timeval tv{};
-    tv.tv_sec  = 2;
-    tv.tv_usec = 0;
-    ::setsockopt(clientSock, SOL_SOCKET, SO_RCVTIMEO,
-                 reinterpret_cast<const char*>(&tv), sizeof(tv));
-#endif
-
-    // 2. Wait with select() up to 2 seconds for initial data to arrive.
-    fd_set readSet;
-    FD_ZERO(&readSet);
-    FD_SET(clientSock, &readSet);
-
-    timeval waitTv{};
-    waitTv.tv_sec  = 2;
-    waitTv.tv_usec = 0;
-
-#ifdef _WIN32
-    int nfds = 0;
-#else
-    int nfds = static_cast<int>(clientSock) + 1;
-#endif
-
-    int sel = ::select(nfds, &readSet, nullptr, nullptr, &waitTv);
-    if (sel <= 0) {
-        DUSK_LOG_WARN("[HiveShock Net] Client connection timed out waiting for data");
-        closeSocket(clientSock);
+    std::string raw;
+    if (!readLine(clientSock, raw)) {
+        reject("empty or oversized command");
         return;
     }
-
-    // 3. Read the payload until newline or EOF.
-    constexpr size_t kBufSize = 4096;
-    char buf[kBufSize]{};
-
-    int totalRead = 0;
-    while (totalRead < static_cast<int>(kBufSize) - 1) {
-        int n = ::recv(clientSock, buf + totalRead,
-                       static_cast<int>(kBufSize - 1 - totalRead), 0);
-        if (n <= 0) break; // EOF, error, or timeout
-        totalRead += n;
-
-        // Stop as soon as we see the terminating newline.
-        if (std::memchr(buf, '\n', totalRead) != nullptr) break;
-    }
-
-    closeSocket(clientSock);
-
-    if (totalRead <= 0) {
-        DUSK_LOG_WARN("[HiveShock Net] Client connected but sent 0 bytes before disconnect");
-        return;
-    }
-
-    // Trim trailing whitespace / newlines.
-    std::string raw(buf, totalRead);
-    while (!raw.empty() && (raw.back() == '\n' || raw.back() == '\r' || raw.back() == ' ')) {
-        raw.pop_back();
-    }
-    if (raw.empty()) return;
-
-    DUSK_LOG_INFO("[HiveShock Net] Received payload: %s", raw.c_str());
 
     CommandEvent evt;
-    if (parseCommand(raw, evt)) {
-        DUSK_LOG_INFO("[HiveShock Net] Enqueued command: '%s' (sender='%s', amount=%u)",
-                      evt.commandId.c_str(), evt.senderName.c_str(), evt.amount);
-        m_queue.push(std::move(evt));
-    } else {
-        DUSK_LOG_WARN("[HiveShock Net] Failed to parse command: %s", raw.c_str());
+    if (!parseCommand(raw, evt)) {
+        reject("could not parse the command");
+        return;
     }
+    if (!m_config.token.empty() && evt.token != m_config.token) {
+        reject("wrong or missing token"); // the raw text is not logged: it may hold the real token
+        return;
+    }
+    if (m_queue.size() >= kMaxQueued) {
+        reject("too many commands waiting");
+        return;
+    }
+
+    DUSK_LOG_INFO("[HiveShock Net] Enqueued command: '%s' (sender='%s', amount=%u)",
+                  evt.commandId.c_str(), evt.senderName.c_str(), evt.amount);
+    m_queue.push(std::move(evt));
+    std::lock_guard<std::mutex> lock(m_statsMutex);
+    m_stats.received++;
 }
 
 // =============================================================================
@@ -511,6 +528,9 @@ bool NetBridge::parseCommand(const std::string& raw, CommandEvent& out) {
         }
         if (action.empty()) return false;
 
+        if (auto it = fields.find("token"); it != fields.end()) {
+            out.token = it->second;
+        }
         out.commandId = action;
         for (const char* k : {"user", "sender"}) {
             auto it = fields.find(k);

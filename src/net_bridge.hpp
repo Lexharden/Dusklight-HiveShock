@@ -93,6 +93,9 @@ struct CommandEvent {
     /// Free-form payload string for commands that need extra data.
     std::string payload;
 
+    /// Shared secret sent with the command (JSON only), checked by NetBridge.
+    std::string token;
+
     /// Monotonic timestamp of when this event was received & parsed.
     std::chrono::steady_clock::time_point timestamp =
         std::chrono::steady_clock::now();
@@ -197,7 +200,7 @@ private:
  * @brief Non-blocking TCP server that accepts one-shot command connections.
  *
  * Lifecycle:
- *   1. Construct with a logger and optional port.
+ *   1. Construct with a Config.
  *   2. Call @c start() — creates a listening socket and spawns a background
  *      thread.
  *   3. Each frame, call @c pollEvents() to drain pending commands.
@@ -210,11 +213,23 @@ private:
  */
 class NetBridge {
 public:
-    /**
-     * @brief Construct the network bridge.
-     * @param port    TCP port to listen on (default 43000).
-     */
-    explicit NetBridge(uint16_t port = 43000);
+    /// Copied when the bridge is created: the listener thread never reads the
+    /// live settings. To change something, build a new NetBridge.
+    struct Config {
+        uint16_t    port = 43000;
+        bool        lan = true;       ///< false = only programs on this PC (127.0.0.1).
+        std::string token;            ///< If set, commands must carry the same "token".
+        uint16_t    eventPort = 43002; ///< Where game events are sent, always on 127.0.0.1.
+    };
+
+    /// Counters for the menu.
+    struct Stats {
+        uint64_t    received = 0; ///< Valid commands handed to the game.
+        uint64_t    rejected = 0;
+        std::string lastRejected;
+    };
+
+    explicit NetBridge(Config config);
 
     /**
      * @brief Destructor — ensures the listener thread is joined and sockets
@@ -233,6 +248,14 @@ public:
      * @return `true` on success, `false` if socket creation/bind/listen fails.
      */
     bool start();
+
+    /// Why the last start() failed (empty if it didn't).
+    [[nodiscard]] const std::string& lastError() const noexcept { return m_error; }
+
+    [[nodiscard]] Stats stats() const;
+
+    /// Sends one JSON line to the event port (best effort, off the game thread).
+    void sendEvent(std::string json);
 
     /**
      * @brief Gracefully shut down the listener thread and release the socket.
@@ -271,7 +294,7 @@ private:
     /**
      * @brief Main loop executed on the listener thread.
      *
-     * Uses `select()` with a 500 ms timeout so the thread can periodically
+     * Uses `select()` with a 100 ms timeout so the thread can periodically
      * check @c m_running and exit cleanly without being blocked in `accept()`.
      */
     void listenerLoop();
@@ -294,7 +317,20 @@ private:
     // Data members
     // -----------------------------------------------------------------------
 
-    uint16_t                      m_port;          ///< TCP listen port.
+    /// Reads one line from a client, giving up after a fixed total time.
+    bool readLine(SocketHandle clientSocket, std::string& out) const;
+
+    bool startFailed(const char* what);
+    void reject(const std::string& reason);
+    void flushOutgoingEvents();
+
+    static constexpr size_t kMaxQueued = 1024; ///< Commands waiting for the game thread.
+
+    const Config                  m_config;
+    std::string                   m_error;         ///< Game thread only.
+    mutable std::mutex            m_statsMutex;
+    Stats                         m_stats;         ///< Guarded by m_statsMutex.
+    ThreadSafeQueue<std::string>  m_outgoing;      ///< Events for the event port.
     std::atomic<bool>             m_running{false}; ///< Listener active flag.
     SocketHandle                  m_listenSock = kInvalidSocket;
     std::thread                   m_thread;        ///< Background listener.

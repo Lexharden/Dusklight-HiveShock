@@ -5,7 +5,8 @@
 // This is the root translation unit for HiveShock.  It:
 //   1. Declares mod metadata via DEFINE_MOD().
 //   2. Imports the LogService for isolated HiveShock logging.
-//   3. Initialises the NetBridge TCP server on a background thread.
+//   3. Registers the options and the menu, and runs the NetBridge TCP server
+//      on a background thread as they say.
 //   4. Installs a pre-hook on fapGm_Execute to drain the command queue
 //      and dispatch effects exclusively on the main thread.
 //   5. Provides a clean shutdown path that tears down the server and
@@ -22,11 +23,15 @@
 #include <mods/svc/hook.h>
 #include <mods/svc/hook.hpp>
 #include <mods/svc/host.h>
+#include <mods/svc/config.h>
+#include <mods/svc/ui.h>
 
 // --- HiveShock modules ---
 #include "logging.hpp"
 #include "net_bridge.hpp"
 #include "effects.hpp"
+#include "menu.hpp"
+#include "settings.hpp"
 
 // --- Engine headers (for the hooked function signature) ---
 #include "f_ap/f_ap_game.h"           // fapGm_Execute
@@ -42,6 +47,7 @@
 #include <chrono>
 #include <deque>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -55,6 +61,8 @@ DEFINE_MOD();
 // =============================================================================
 IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(HookService, svc_hook);
+IMPORT_SERVICE(ConfigService, svc_config); // settings.cpp
+IMPORT_SERVICE(UiService, svc_ui);         // menu.cpp
 #ifndef _WIN32
 // Linux/macOS only: HostService::data_dir (minor 2) gives a writable folder for
 // the forensic/crash logs. Optional so an older host still loads the mod; the
@@ -99,8 +107,18 @@ DEFINE_HOOK(&daAlink_c::setStepLandVibration, LinkLand);
 // =============================================================================
 namespace {
 
-/// TCP server that receives external commands on port 43000.
+/// TCP server that receives external commands. Null while it is switched off
+/// in the menu or its port is not available (see updateConnection()).
 std::unique_ptr<hiveshock::NetBridge>       g_netBridge;
+std::string                                 g_netError;   ///< Why it could not start, or empty.
+std::string                                 g_lanAddress; ///< Cached when the server starts.
+std::chrono::steady_clock::time_point       g_nextStartTry{};
+constexpr std::chrono::seconds              kStartRetry{3};
+
+/// Totals for the menu. g_netTotals keeps the counts of previous servers.
+hiveshock::NetBridge::Stats g_netTotals;
+uint64_t                    g_executed = 0;
+std::string                 g_lastEffect;
 
 /// Translates commands into in-game effects (spawn, damage, etc.).
 std::unique_ptr<hiveshock::EffectDispatcher> g_effects;
@@ -108,28 +126,18 @@ std::unique_ptr<hiveshock::EffectDispatcher> g_effects;
 /// Scratch buffer reused each frame to avoid per-frame allocations.
 std::vector<hiveshock::CommandEvent>         g_frameEvents;
 
-/// Commands EffectDispatcher::dispatch() reported as deferred (scene not
-/// ready — e.g. sent mid-door-transition), waiting to be retried on a later
-/// frame. Without this, such a command would just be dropped, even though
-/// the condition that blocked it clears itself a moment later on its own
-/// (confirmed via hiveshock_forensic.log — the gating always self-recovers,
-/// commands just never got a second chance to run once it did).
-std::deque<hiveshock::CommandEvent>          g_deferredEvents;
+/// Commands waiting for Link to be playable (door, cutscene, pause, menus...)
+/// or for the minimum gap between effects. Enemies don't wait here: they have
+/// their own queue in EffectDispatcher.
+std::deque<hiveshock::CommandEvent>          g_commands;
 
-/// Hard cap on g_deferredEvents — if a player spams commands during a long
-/// loading transition, drop the oldest rather than let this grow unbounded.
-constexpr size_t kMaxDeferredEvents = 32;
+/// When full the newest command is rejected, never an older one.
+constexpr size_t kMaxWaitingCommands = 256;
 
-/// Give up on a deferred command after this long — most transitions clear
-/// in well under a second; anything still deferred after 15s more likely
-/// means the player quit to the menu than that the transition is ongoing.
-constexpr std::chrono::seconds kDeferredEventTimeout{15};
+std::chrono::steady_clock::time_point g_lastEffectTime{};
 
-/// Version string shown in logs.
-constexpr const char* kModVersion = "1.3.0";
-
-/// TCP listen port.
-constexpr uint16_t kListenPort = 43000;
+/// Version string shown in logs; comes from mod.json (see CMakeLists.txt).
+constexpr const char* kModVersion = HIVESHOCK_VERSION;
 
 /// Set once in mod_initialize(); every subsequent call into
 /// processFrameEvents() is checked against this to guarantee command
@@ -214,6 +222,107 @@ static hiveshock::EffectResult dispatchOneEvent(const hiveshock::CommandEvent& e
 }
 
 // =============================================================================
+// Command bookkeeping
+// =============================================================================
+static void rejectCommand(const hiveshock::CommandEvent& evt, const char* why) {
+    DUSK_LOG_WARN("[HiveShock] '%s' from '%s' rejected: %s", evt.commandId.c_str(), evt.senderName.c_str(), why);
+    g_netTotals.rejected++;
+    g_netTotals.lastRejected = why;
+}
+
+/// Returns false if the command has to be tried again later.
+static bool runCommand(const hiveshock::CommandEvent& evt) {
+    HIVESHOCK_CHECKPOINT("runCommand::dispatch");
+    const hiveshock::EffectResult result = dispatchOneEvent(evt);
+    if (result.deferred) {
+        return false;
+    }
+    if (result.success) {
+        DUSK_LOG_INFO("[HiveShock] '%s' from '%s' (amount=%u): %s", evt.commandId.c_str(), evt.senderName.c_str(),
+                      evt.amount, result.message);
+        g_executed++;
+        g_lastEffect = evt.commandId + (evt.senderName.empty() ? "" : " from " + evt.senderName);
+    } else {
+        rejectCommand(evt, result.message);
+    }
+    return true;
+}
+
+// =============================================================================
+// updateConnection — Starts, stops or restarts the TCP server to match the
+// settings, and keeps trying while the port is taken by another program. A
+// server that can't start is shown in the menu; it never stops the mod.
+// =============================================================================
+static void updateConnection() {
+    const hiveshock::Settings& opt = hiveshock::settings();
+    const auto now = std::chrono::steady_clock::now();
+    if (hiveshock::takeConnectionDirty()) {
+        if (g_netBridge) {
+            g_netBridge->stop();
+            g_netBridge->pollEvents(g_frameEvents); // already accepted: don't lose them
+            const auto stats = g_netBridge->stats();
+            g_netTotals.received += stats.received;
+            g_netTotals.rejected += stats.rejected;
+            g_netBridge.reset();
+        }
+        g_netError.clear();
+        g_nextStartTry = now;
+    }
+    if (!opt.enabled || g_netBridge || now < g_nextStartTry) {
+        return;
+    }
+
+    auto bridge = std::make_unique<hiveshock::NetBridge>(hiveshock::NetBridge::Config{
+        static_cast<uint16_t>(opt.port), opt.access == hiveshock::Access::LocalNetwork, opt.token,
+        static_cast<uint16_t>(opt.eventPort)});
+    if (bridge->start()) {
+        g_netBridge  = std::move(bridge);
+        g_lanAddress = hiveshock::NetBridge::getLocalIPAddress();
+        g_netError.clear();
+        return;
+    }
+    if (g_netError != bridge->lastError()) { // log it once, not on every retry
+        g_netError = bridge->lastError();
+        DUSK_LOG_ERROR("[HiveShock] Server not started: %s. Retrying every %llds.", g_netError.c_str(),
+                       static_cast<long long>(kStartRetry.count()));
+    }
+    g_nextStartTry = now + kStartRetry;
+}
+
+// What the menu shows (menu.hpp).
+hiveshock::MenuStatus hiveshock::menuStatus() {
+    MenuStatus out;
+    const Settings& opt = settings();
+    const std::string port = std::to_string(opt.port);
+    if (!opt.enabled) {
+        out.connection = "Off";
+    } else if (!g_netBridge) {
+        out.connection = "Error: " + (g_netError.empty() ? std::string("starting") : g_netError) + ". Retrying.";
+    } else if (opt.access == Access::LocalNetwork) {
+        out.connection = "Listening on 127.0.0.1:" + port + " (this PC) and " + g_lanAddress + ":" + port +
+                         " (local network)";
+    } else {
+        out.connection = "Listening on 127.0.0.1:" + port + " (this PC only)";
+    }
+
+    NetBridge::Stats net;
+    if (g_netBridge) {
+        net = g_netBridge->stats();
+    }
+    out.received     = g_netTotals.received + net.received;
+    out.rejected     = g_netTotals.rejected + net.rejected;
+    out.executed     = g_executed;
+    out.waiting      = g_commands.size();
+    out.lastEffect   = g_lastEffect;
+    out.lastRejected = g_netTotals.lastRejected.empty() ? net.lastRejected : g_netTotals.lastRejected;
+    return out;
+}
+
+hiveshock::EffectDispatcher* hiveshock::menuEffects() {
+    return g_effects.get();
+}
+
+// =============================================================================
 // processFrameEvents — Drains pending network commands and dispatches them.
 // Safe to call from either onFapGmExecutePre or mod_update.
 // =============================================================================
@@ -242,99 +351,45 @@ static void processFrameEvents() {
         ~BusyGuard() { g_dispatchBusy.store(false, std::memory_order_release); }
     } busyGuard;
 
-    if (!g_netBridge || !g_netBridge->isRunning()) {
-        return;
+    if (!g_effects) {
+        return; // shutting down
     }
-
-    if (g_effects) {
-        g_effects->updateTimers();
-    }
-
-    // Only process commands while the player is in an active game session.
-    if (dComIfGp_getPlayer(0) == nullptr) {
-        return;
-    }
-
-    // Drain all pending commands from the network thread's queue.
     g_frameEvents.clear();
-    g_netBridge->pollEvents(g_frameEvents);
+    updateConnection();
 
-    // --- Retry anything deferred by a previous frame first -----------------
-    // (scene wasn't ready when it was first tried — e.g. sent mid-door-
-    // transition; see EffectResult::deferred). Retried ahead of fresh events
-    // so relative ordering is preserved: whatever arrived first still gets
-    // applied first once things unblock. Runs even if g_frameEvents is empty
-    // this frame — that's the whole point, a transition ending shouldn't
-    // require a fresh command to arrive before deferred ones get another
-    // shot.
-    if (!g_deferredEvents.empty()) {
-        const auto now = std::chrono::steady_clock::now();
-        std::deque<hiveshock::CommandEvent> retrying;
-        retrying.swap(g_deferredEvents);
-
-        HIVESHOCK_CHECKPOINT("processFrameEvents::begin_retry_deferred");
-        while (!retrying.empty()) {
-            hiveshock::CommandEvent evt = std::move(retrying.front());
-            retrying.pop_front();
-
-            if (now - evt.timestamp > kDeferredEventTimeout) {
-                DUSK_LOG_WARN("[HiveShock] Dropping deferred command '%s' from '%s' — still not ready after %llds",
-                              evt.commandId.c_str(), evt.senderName.c_str(),
-                              static_cast<long long>(kDeferredEventTimeout.count()));
-                continue;
-            }
-
-            hiveshock::EffectResult result = dispatchOneEvent(evt);
-            if (result.deferred) {
-                g_deferredEvents.push_back(std::move(evt)); // still not ready — try again next frame
-                continue;
-            }
-
-            if (result.success) {
-                DUSK_LOG_INFO("[HiveShock]   -> OK (retried): %s", result.message);
-            } else {
-                DUSK_LOG_WARN("[HiveShock]   -> FAILED (retried): %s", result.message);
-            }
-        }
-        HIVESHOCK_CHECKPOINT("processFrameEvents::end_retry_deferred");
+    // Always ticked, also with the server switched off: the effects and
+    // enemies that are already in the game still need looking after.
+    g_effects->updateTimers();
+    if (g_effects->takeDeath() && g_netBridge) {
+        g_netBridge->sendEvent("{\"event\":\"player_death\",\"deaths\":" +
+                               std::to_string(g_effects->stats().deaths) + "}");
     }
 
-    if (g_frameEvents.empty()) {
-        return;
+    if (g_netBridge) {
+        g_netBridge->pollEvents(g_frameEvents);
     }
-
-    HIVESHOCK_CHECKPOINT("processFrameEvents::begin_dispatch");
-
-    // Dispatch each fresh event through the effect system.
     for (auto& evt : g_frameEvents) {
-        DUSK_LOG_INFO("[HiveShock] Processing command '%s' from '%s' (amount=%u)",
-                      evt.commandId.c_str(),
-                      evt.senderName.c_str(),
-                      evt.amount);
-
-        HIVESHOCK_TRACE("processFrameEvents: about to dispatch cmd='%s'", evt.commandId.c_str());
-
-        hiveshock::EffectResult result = dispatchOneEvent(evt);
-
-        HIVESHOCK_TRACE("processFrameEvents: dispatch returned success=%d deferred=%d",
-                        result.success ? 1 : 0, result.deferred ? 1 : 0);
-
-        if (result.deferred) {
-            if (g_deferredEvents.size() >= kMaxDeferredEvents) {
-                DUSK_LOG_WARN("[HiveShock] Deferred queue full (%zu) — dropping oldest to make room",
-                              g_deferredEvents.size());
-                g_deferredEvents.pop_front();
-            }
-            DUSK_LOG_INFO("[HiveShock]   -> DEFERRED (will retry): %s", result.message);
-            g_deferredEvents.push_back(std::move(evt));
-        } else if (result.success) {
-            DUSK_LOG_INFO("[HiveShock]   -> OK: %s", result.message);
+        if (!hiveshock::EffectDispatcher::needsPlayableScene(evt.commandId)) {
+            runCommand(evt);
+        } else if (g_commands.size() < kMaxWaitingCommands) {
+            g_commands.push_back(std::move(evt));
         } else {
-            DUSK_LOG_WARN("[HiveShock]   -> FAILED: %s", result.message);
+            rejectCommand(evt, "too many commands waiting");
         }
     }
 
-    HIVESHOCK_CHECKPOINT("processFrameEvents::end_dispatch");
+    const auto gap = std::chrono::milliseconds(hiveshock::settings().minGapMs);
+    while (!g_commands.empty() && g_effects->canActNow()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - g_lastEffectTime < gap) {
+            break;
+        }
+        if (!runCommand(g_commands.front())) {
+            break; // an earlier command of this frame took control from Link; try again later
+        }
+        g_lastEffectTime = now;
+        g_commands.pop_front();
+    }
 }
 
 static HookAction onFapGmExecutePre(
@@ -359,6 +414,7 @@ static void onMeterDrawPost(
 {
     if (g_effects) {
         g_effects->submitNametags();
+        g_effects->submitCounter();
     }
 }
 
@@ -476,21 +532,17 @@ MOD_EXPORT ModResult mod_initialize(ModError* out_error) {
     // ---- Create effect dispatcher ----
     g_effects = std::make_unique<hiveshock::EffectDispatcher>();
 
-    // ---- Start TCP server ----
-    g_netBridge = std::make_unique<hiveshock::NetBridge>(kListenPort);
-    if (!g_netBridge->start()) {
-        const char* msg = "Failed to start TCP server on port 43000";
-        DUSK_LOG_ERROR("[HiveShock] %s", msg);
-        // mod_shutdown() does not run after a failed init, so take the crash
-        // handler down here — it must not outlive the library it lives in.
-        g_netBridge.reset();
-        g_effects.reset();
-        hiveshock::CrashHandler::instance().shutdown();
-        return mods::set_error(out_error, MOD_ERROR, msg);
+    // ---- Options and menu ----
+    // Neither is worth refusing to load for: without them the defaults apply.
+    if (!hiveshock::initSettings()) {
+        DUSK_LOG_WARN("[HiveShock] Some options could not be registered; their defaults are used.");
+    }
+    if (!hiveshock::initMenu()) {
+        DUSK_LOG_WARN("[HiveShock] The menu could not be registered; the saved options still apply.");
     }
 
-    // NetBridge::start() already logged the concrete bind/LAN addresses.
-    DUSK_LOG_INFO("[HiveShock] Connect from HiveShock or external app to send commands.");
+    // ---- Start TCP server ----
+    updateConnection();
     DUSK_LOG_INFO("[HiveShock] Protocol: JSON lines or COMMAND_ID|SENDER|AMOUNT|PAYLOAD");
 
     // ---- Install main-loop hook ----
@@ -577,7 +629,7 @@ MOD_EXPORT ModResult mod_shutdown([[maybe_unused]] ModError* out_error) {
     g_effects.reset();
     g_frameEvents.clear();
     g_frameEvents.shrink_to_fit();
-    g_deferredEvents.clear();
+    g_commands.clear();
 
     // Last: put back the crash handler that was there before us, so nothing
     // points into this library once the host unloads it.
